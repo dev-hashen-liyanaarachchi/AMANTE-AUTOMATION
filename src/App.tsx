@@ -35,6 +35,10 @@ import {
   ListFilter,
   PanelLeftClose,
   PanelLeftOpen,
+  QrCode,
+  Boxes,
+  ScanBarcode,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   AppUser,
@@ -230,6 +234,77 @@ function HashBrandBadge({ isDark = true }: { isDark?: boolean }) {
   );
 }
 
+export function getModuleVisual(moduleId: string) {
+  switch (moduleId) {
+    case 'daraz-pick':
+      return {
+        icon: QrCode,
+        name: 'ECOM Pick Generator',
+        shortCode: 'PK',
+        category: 'E-Commerce Logistics',
+        badgeBg: 'bg-gradient-to-tr from-amber-500 to-orange-500 text-white shadow-orange-500/30',
+        activeRing: 'ring-2 ring-orange-500 shadow-orange-500/40',
+        textColor: 'text-orange-500',
+        borderColor: 'border-orange-500',
+      };
+    case 'amante-bulk':
+      return {
+        icon: Boxes,
+        name: 'Amante Bulk Pick',
+        shortCode: 'BP',
+        category: 'B2B Logistics',
+        badgeBg: 'bg-gradient-to-tr from-blue-600 via-indigo-600 to-indigo-700 text-white shadow-indigo-500/30',
+        activeRing: 'ring-2 ring-indigo-500 shadow-indigo-500/40',
+        textColor: 'text-indigo-400',
+        borderColor: 'border-indigo-500',
+      };
+    case 'ecom-inventory-check':
+      return {
+        icon: ScanBarcode,
+        name: 'ECOM Inventory Check',
+        shortCode: 'IC',
+        category: 'Stock Verification',
+        badgeBg: 'bg-gradient-to-tr from-emerald-600 via-teal-600 to-emerald-700 text-white shadow-emerald-500/30',
+        activeRing: 'ring-2 ring-emerald-500 shadow-emerald-500/40',
+        textColor: 'text-emerald-400',
+        borderColor: 'border-emerald-500',
+      };
+    case 'citypak-creator':
+      return {
+        icon: Truck,
+        name: 'CityPak Dispatch Creator',
+        shortCode: 'CP',
+        category: 'Courier Dispatch',
+        badgeBg: 'bg-gradient-to-tr from-fuchsia-600 via-purple-600 to-purple-700 text-white shadow-purple-500/30',
+        activeRing: 'ring-2 ring-purple-500 shadow-purple-500/40',
+        textColor: 'text-purple-400',
+        borderColor: 'border-purple-500',
+      };
+    case 'outbound-pl-generator':
+      return {
+        icon: PackageCheck,
+        name: 'AMANTE Outbound PL Generator',
+        shortCode: 'PL',
+        category: 'Outbound Packing Lists',
+        badgeBg: 'bg-gradient-to-tr from-teal-500 via-emerald-600 to-teal-700 text-white shadow-teal-500/30',
+        activeRing: 'ring-2 ring-teal-500 shadow-teal-500/40',
+        textColor: 'text-teal-400',
+        borderColor: 'border-teal-500',
+      };
+    default:
+      return {
+        icon: FileSpreadsheet,
+        name: 'Automation Module',
+        shortCode: 'MD',
+        category: 'Macro Pipeline',
+        badgeBg: 'bg-gradient-to-tr from-slate-600 to-slate-800 text-white shadow-slate-500/30',
+        activeRing: 'ring-2 ring-orange-500 shadow-orange-500/40',
+        textColor: 'text-slate-400',
+        borderColor: 'border-orange-500',
+      };
+  }
+}
+
 export function App() {
   const [accounts, setAccounts] = useState<StoredAccount[]>(() => {
     const saved = localStorage.getItem('efl_stored_accounts');
@@ -284,7 +359,7 @@ export function App() {
   };
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    return (localStorage.getItem('efl_theme') as 'dark' | 'light') || 'light';
+    return (localStorage.getItem('efl_theme') as 'dark' | 'light') || 'dark';
   });
 
   const isDark = theme === 'dark';
@@ -1308,178 +1383,274 @@ export function App() {
     >
       {/* =================================================================
           LEFT SIDEBAR: CUSTOMER & MODULE SWITCHER
+          Supports Expanded (w-72) and Minimized Chrome Dock (w-20)!
           ================================================================= */}
       <aside
         className={`shrink-0 border-r-2 flex flex-col justify-between transition-all duration-300 ease-in-out ${
-          isSidebarOpen ? 'w-full lg:w-72' : 'hidden'
+          isSidebarOpen ? 'w-full lg:w-72' : 'hidden lg:flex lg:w-20'
         } ${
           isDark
             ? 'bg-[#0D1527] border-slate-800 text-slate-200'
             : 'bg-white border-slate-200/90 text-slate-800 shadow-sm'
         }`}
       >
-        <div>
-          {/* Brand Header */}
-          <div
-            className={`p-4 border-b-2 flex items-center justify-between ${
-              isDark ? 'border-slate-800 bg-[#080E1D]' : 'border-slate-200 bg-slate-50/80'
-            }`}
-          >
-            <EflBrandBadge size="md" isDark={isDark} />
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 font-extrabold hidden sm:inline">
-                  ONLINE
-                </span>
+        {isSidebarOpen ? (
+          /* =========================================================
+             EXPANDED SIDEBAR (Full width with descriptions & badges)
+             ========================================================= */
+          <div className="flex flex-col h-full justify-between">
+            <div>
+              {/* Brand Header */}
+              <div
+                className={`p-4 border-b-2 flex items-center justify-between ${
+                  isDark ? 'border-slate-800 bg-[#080E1D]' : 'border-slate-200 bg-slate-50/80'
+                }`}
+              >
+                <EflBrandBadge size="md" isDark={isDark} />
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 font-extrabold hidden sm:inline">
+                      ONLINE
+                    </span>
+                  </div>
+                  <button
+                    onClick={toggleSidebar}
+                    className={`p-1.5 rounded-xl border-2 transition cursor-pointer active:scale-95 ${
+                      isDark
+                        ? 'border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300'
+                        : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 shadow-xs'
+                    }`}
+                    title="Minimize Sidebar (Chrome Style)"
+                  >
+                    <PanelLeftClose className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
+
+              {/* Customer Switcher */}
+              <div className="p-4 space-y-4">
+                <div>
+                  <label
+                    className={`block text-[10px] font-black uppercase tracking-wider mb-1.5 ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Logistics Customer Client
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={selectedCustomer}
+                      onChange={(e) => setSelectedCustomer(e.target.value)}
+                      className={`w-full pl-3 pr-8 py-2.5 rounded-xl border-2 text-xs font-black focus:outline-none focus:border-orange-500 cursor-pointer ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-700 text-white'
+                          : 'bg-slate-50 border-slate-300 text-slate-900 focus:bg-white'
+                      }`}
+                    >
+                      {customers.map((c) => (
+                        <option key={c} value={c}>
+                          {c} WAREHOUSE LOGISTICS
+                        </option>
+                      ))}
+                    </select>
+                    <Building2 className="w-4 h-4 text-orange-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                </div>
+
+                {/* Macro Modules List */}
+                <div className="space-y-2">
+                  <div
+                    className={`text-[10px] font-black uppercase tracking-wider px-1 pt-1 ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Active Macro Modules ({activeModules.length})
+                  </div>
+
+                  {activeModules.length > 0 ? (
+                    activeModules.map((mod) => {
+                      const isSelected = selectedMacroId === mod.id;
+                      const visual = getModuleVisual(mod.id);
+                      const Icon = visual.icon;
+                      return (
+                        <button
+                          key={mod.id}
+                          onClick={() => setSelectedMacroId(mod.id)}
+                          className={`w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer group active:scale-[0.99] ${
+                            isSelected
+                              ? isDark
+                                ? 'bg-orange-500/15 border-orange-500/80 text-white shadow-sm ring-1 ring-orange-500/30'
+                                : 'bg-orange-50/80 border-orange-400 text-slate-900 shadow-sm'
+                              : isDark
+                              ? 'bg-slate-900/40 hover:bg-slate-800/80 border-transparent hover:border-slate-700 text-slate-400 hover:text-slate-200'
+                              : 'bg-transparent hover:bg-slate-100 border-transparent hover:border-slate-200 text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1.5">
+                            <div className="flex items-center gap-2.5">
+                              <div
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm transition-transform group-hover:scale-105 ${
+                                  visual.badgeBg
+                                }`}
+                              >
+                                <Icon className="w-4 h-4" />
+                              </div>
+                              <span
+                                className={`text-xs font-black ${
+                                  isSelected
+                                    ? isDark
+                                      ? 'text-white'
+                                      : 'text-orange-950'
+                                    : isDark
+                                    ? 'text-slate-300'
+                                    : 'text-slate-800'
+                                }`}
+                              >
+                                {mod.name.split('(')[0]}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[9px] font-mono px-2 py-0.5 rounded-full font-black uppercase tracking-wider ${
+                                mod.status === 'active'
+                                  ? 'bg-emerald-500 text-white shadow-xs'
+                                  : isDark
+                                  ? 'bg-slate-800 text-slate-400'
+                                  : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {mod.status === 'active' ? 'ACTIVE' : 'NEXT'}
+                            </span>
+                          </div>
+                          <div
+                            className={`text-[11px] leading-snug line-clamp-1 font-medium pl-10.5 ${
+                              isSelected
+                                ? isDark
+                                  ? 'text-orange-200/80'
+                                  : 'text-orange-900/80'
+                                : isDark
+                                ? 'text-slate-500'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {mod.description}
+                          </div>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div
+                      className={`p-4 rounded-2xl border-2 border-dashed text-center space-y-2.5 ${
+                        isDark ? 'border-slate-800 bg-slate-900/30' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <p className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                        No Modules for {selectedCustomer}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
+                        All automation models belong exclusively to customer <strong>AMANTE</strong>.
+                      </p>
+                      <button
+                        onClick={() => {
+                          setSelectedCustomer('AMANTE');
+                          setSelectedMacroId('daraz-pick');
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black cursor-pointer shadow-sm active:scale-95 transition"
+                      >
+                        Switch to AMANTE
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* =========================================================
+             MINIMIZED SIDEBAR (Chrome/Edge Style Icon Dock - matching Image 2!)
+             ========================================================= */
+          <div className="flex flex-col h-full justify-between items-center py-3.5 px-2">
+            <div className="flex flex-col items-center gap-3 w-full">
+              {/* Expand Toggle Button at Top */}
               <button
                 onClick={toggleSidebar}
-                className={`p-1.5 rounded-xl border-2 transition cursor-pointer active:scale-95 ${
+                className={`w-11 h-11 rounded-2xl border-2 flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-sm ${
                   isDark
-                    ? 'border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300'
-                    : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 shadow-xs'
+                    ? 'border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-orange-400'
+                    : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-800'
                 }`}
-                title="Collapse Sidebar"
+                title="Expand Sidebar"
               >
-                <PanelLeftClose className="w-4 h-4" />
+                <PanelLeftOpen className="w-5 h-5" />
+              </button>
+
+              <div className="w-8 h-[1px] bg-slate-700/50 dark:bg-slate-800" />
+
+              {/* Customer Initials Badge */}
+              <div
+                className="w-10 h-7 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-400 font-black text-[10px] flex items-center justify-center shadow-xs"
+                title={`Active Customer: ${selectedCustomer}`}
+              >
+                AM
+              </div>
+
+              {/* Centered Unique Module Icon Dock */}
+              <div className="flex flex-col items-center gap-2.5 w-full pt-1">
+                {activeModules.map((mod) => {
+                  const isSelected = selectedMacroId === mod.id;
+                  const visual = getModuleVisual(mod.id);
+                  const Icon = visual.icon;
+
+                  return (
+                    <div key={mod.id} className="relative group flex items-center justify-center w-full">
+                      <button
+                        onClick={() => setSelectedMacroId(mod.id)}
+                        className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all cursor-pointer active:scale-90 relative ${
+                          isSelected
+                            ? `${visual.badgeBg} ${visual.activeRing} scale-105 shadow-md`
+                            : isDark
+                            ? 'bg-slate-900/60 hover:bg-slate-800 border-2 border-slate-800/80 hover:border-slate-700 text-slate-400 hover:text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 border-2 border-slate-200 text-slate-600 hover:text-slate-900'
+                        }`}
+                        title={mod.name}
+                      >
+                        <Icon className={`w-5 h-5 ${isSelected ? 'text-white' : ''}`} />
+                        {/* Selected Indicator Pill on left border (matching Chrome tab) */}
+                        {isSelected && (
+                          <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-orange-500 rounded-r-full shadow-md shadow-orange-500/50" />
+                        )}
+                      </button>
+
+                      {/* Tooltip on Hover */}
+                      <div className="absolute left-full ml-3 top-1/2 -translate-y-1/2 hidden group-hover:flex flex-col z-50 px-3 py-2 rounded-xl bg-slate-900/95 backdrop-blur-md text-white text-xs font-bold shadow-2xl border border-slate-700 whitespace-nowrap pointer-events-none">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-orange-500" />
+                          <span className="font-black text-white">{mod.name.split('(')[0]}</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 font-medium mt-0.5">
+                          {visual.category}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Bottom Controls in Minimized Dock */}
+            <div className="flex flex-col items-center gap-2 pt-3 border-t border-slate-800/60 w-full">
+              <button
+                onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center transition cursor-pointer active:scale-95 ${
+                  isDark ? 'bg-slate-800/80 text-amber-300 hover:bg-slate-700' : 'bg-slate-100 text-indigo-700 hover:bg-slate-200'
+                }`}
+                title={`Switch to ${isDark ? 'Light' : 'Dark'} Theme`}
+              >
+                {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-700" />}
               </button>
             </div>
           </div>
-
-          {/* Customer Switcher */}
-          <div className="p-4 space-y-4">
-            <div>
-              <label
-                className={`block text-[10px] font-black uppercase tracking-wider mb-1.5 ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                Logistics Customer Client
-              </label>
-              <div className="relative">
-                <select
-                  value={selectedCustomer}
-                  onChange={(e) => setSelectedCustomer(e.target.value)}
-                  className={`w-full pl-3 pr-8 py-2.5 rounded-xl border-2 text-xs font-black focus:outline-none focus:border-orange-500 cursor-pointer ${
-                    isDark
-                      ? 'bg-slate-900 border-slate-700 text-white'
-                      : 'bg-slate-50 border-slate-300 text-slate-900 focus:bg-white'
-                  }`}
-                >
-                  {customers.map((c) => (
-                    <option key={c} value={c}>
-                      {c} WAREHOUSE LOGISTICS
-                    </option>
-                  ))}
-                </select>
-                <Building2 className="w-4 h-4 text-orange-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
-
-            {/* Macro Modules List */}
-            <div className="space-y-1.5">
-              <div
-                className={`text-[10px] font-black uppercase tracking-wider px-1 pt-1 ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                Active Macro Modules ({activeModules.length})
-              </div>
-
-              {activeModules.length > 0 ? (
-                activeModules.map((mod) => {
-                  const isSelected = selectedMacroId === mod.id;
-                  return (
-                    <button
-                      key={mod.id}
-                      onClick={() => setSelectedMacroId(mod.id)}
-                      className={`w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer group active:scale-[0.99] ${
-                        isSelected
-                          ? isDark
-                            ? 'bg-orange-500/15 border-orange-500/80 text-white shadow-sm'
-                            : 'bg-orange-50/80 border-orange-400 text-slate-900 shadow-sm'
-                          : isDark
-                          ? 'bg-slate-900/40 hover:bg-slate-800/80 border-transparent hover:border-slate-700 text-slate-400 hover:text-slate-200'
-                          : 'bg-transparent hover:bg-slate-100 border-transparent hover:border-slate-200 text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <div className="flex items-center gap-2">
-                          <FileSpreadsheet
-                            className={`w-4 h-4 ${
-                              isSelected ? 'text-orange-500' : isDark ? 'text-slate-500' : 'text-slate-400'
-                            }`}
-                          />
-                          <span
-                            className={`text-xs font-black ${
-                              isSelected
-                                ? isDark
-                                ? 'text-white'
-                                : 'text-orange-950'
-                                : isDark
-                                ? 'text-slate-300'
-                                : 'text-slate-800'
-                            }`}
-                          >
-                            {mod.name.split('(')[0]}
-                          </span>
-                        </div>
-                        <span
-                          className={`text-[9px] font-mono px-2 py-0.5 rounded-full font-black uppercase tracking-wider ${
-                            mod.status === 'active'
-                              ? 'bg-emerald-500 text-white shadow-xs'
-                              : isDark
-                              ? 'bg-slate-800 text-slate-400'
-                              : 'bg-slate-200 text-slate-600'
-                          }`}
-                        >
-                          {mod.status === 'active' ? 'ACTIVE' : 'NEXT'}
-                        </span>
-                      </div>
-                      <div
-                        className={`text-[11px] leading-snug line-clamp-1 font-medium ${
-                          isSelected
-                            ? isDark
-                              ? 'text-orange-200/80'
-                              : 'text-orange-900/80'
-                            : isDark
-                            ? 'text-slate-500'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {mod.description}
-                      </div>
-                    </button>
-                  );
-                })
-              ) : (
-                <div
-                  className={`p-4 rounded-2xl border-2 border-dashed text-center space-y-2.5 ${
-                    isDark ? 'border-slate-800 bg-slate-900/30' : 'border-slate-200 bg-slate-50'
-                  }`}
-                >
-                  <p className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    No Modules for {selectedCustomer}
-                  </p>
-                  <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-                    All automation models belong exclusively to customer <strong>AMANTE</strong>.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setSelectedCustomer('AMANTE');
-                      setSelectedMacroId('daraz-pick');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black cursor-pointer shadow-sm active:scale-95 transition"
-                  >
-                    Switch to AMANTE
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
+        )}
       </aside>
 
       {/* =================================================================
