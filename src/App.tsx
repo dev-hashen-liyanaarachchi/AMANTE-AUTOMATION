@@ -1280,10 +1280,10 @@ export function App() {
                     isDark ? 'text-white' : 'text-slate-900'
                   }`}
                 >
-                  Enterprise 3PL  AMNATE Automation
+                  Enterprise EFL 3PL AUTOMATION
                 </h1>
                 <p className={`text-xs mt-1 font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Sign in to access warehouse automation pipelines
+                  Sign in to access EFL 3PL LOGISTIC PARK CLOUD AUTOMATION
                 </p>
               </div>
 
@@ -1355,12 +1355,11 @@ export function App() {
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2">
               <EflBrandBadge size="sm" isDark={isDark} />
-              <span>Logistics Cloud Pipeline Platform</span>
+              <span>EFL 3PL LOGISTIC PARK CLOUD AUTOMATION</span>
             </div>
             <div className="flex items-center gap-1.5 font-medium text-[11px] opacity-90">
               <span>Made with</span>
-              <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
-              <span>by</span>
+              <Heart className="w-3 h-3 text-pink-500 fill-pink-500/20 stroke-[2]" />
               <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
                 Hash Software Solutions
               </span>
@@ -2993,7 +2992,7 @@ export function App() {
           <div className="max-w-[1850px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <EflBrandBadge size="sm" isDark={isDark} />
-              <span className="text-xs font-medium">3PL Warehouse Cloud Automation</span>
+              <span className="text-xs font-medium">EFL 3PL LOGISTIC PARK CLOUD AUTOMATION</span>
             </div>
 
             <div className="flex flex-col items-center justify-center text-center">
