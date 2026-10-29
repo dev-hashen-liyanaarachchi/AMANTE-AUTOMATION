@@ -1197,7 +1197,6 @@ export function App() {
                 }`}
               >
                 <EflBrandBadge size="lg" isDark={isDark} />
-                <HashBrandBadge isDark={isDark} />
               </div>
 
               <div className="mb-6">
@@ -1283,16 +1282,15 @@ export function App() {
               <EflBrandBadge size="sm" isDark={isDark} />
               <span>Logistics Cloud Pipeline Platform</span>
             </div>
-            <div className="flex items-center gap-1.5 font-medium">
+            <div className="flex items-center gap-1.5 font-medium text-[11px] opacity-90">
               <span>Made with</span>
-              <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
+              <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
               <span>by</span>
-              <span className={`font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
+              <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
                 Hash Software Solutions
               </span>
               <span>© 2026 All rights reserved</span>
             </div>
-            <HashBrandBadge isDark={isDark} />
           </div>
         </footer>
       </div>
@@ -1482,53 +1480,6 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom Persistent MRP Cloud Card + Hash Brand */}
-        <div
-          className={`p-4 space-y-3 border-t-2 ${
-            isDark ? 'border-slate-800 bg-[#080E1D]' : 'border-slate-200 bg-slate-50/80'
-          }`}
-        >
-          <div
-            className={`p-4 rounded-2xl border-2 ${
-              isDark
-                ? 'bg-gradient-to-br from-emerald-950/70 to-slate-900 border-emerald-500/40'
-                : 'bg-gradient-to-br from-emerald-50 via-teal-50/40 to-white border-emerald-300 shadow-sm'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5" /> Master MRP DB
-              </span>
-              <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 uppercase font-black border border-emerald-500/30">
-                {mrpSource}
-              </span>
-            </div>
-            <div
-              className={`text-xl font-black font-mono tracking-tight ${
-                isDark ? 'text-white' : 'text-slate-900'
-              }`}
-            >
-              {Math.max(0, workbook.mrp.length - 1).toLocaleString()}{' '}
-              <span
-                className={`text-xs font-normal ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                SKUs
-              </span>
-            </div>
-            <button
-              onClick={() => setShowMrpModal(true)}
-              className="mt-3 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-black transition cursor-pointer shadow-md shadow-emerald-600/25"
-            >
-              Manage / Sync Cloud DB
-            </button>
-          </div>
-
-          <div className="pt-2 flex justify-center">
-            <HashBrandBadge isDark={isDark} />
-          </div>
-        </div>
       </aside>
 
       {/* =================================================================
@@ -2874,19 +2825,17 @@ export function App() {
               <span className="text-xs font-medium">3PL Warehouse Pick & MRP Cloud Automation</span>
             </div>
 
-            <div className="flex flex-col items-center justify-center">
-              <p className="text-xs sm:text-sm flex items-center gap-1.5 font-medium">
+            <div className="flex flex-col items-center justify-center text-center">
+              <p className="text-[11px] sm:text-xs flex items-center gap-1.5 font-medium opacity-90">
                 <span>Made with</span>
-                <Heart className="w-4 h-4 text-rose-500 fill-rose-500 inline" />
+                <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 inline" />
                 <span>by</span>
-                <span className={`font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
                   Hash Software Solutions
                 </span>
               </p>
-              <p className="text-[11px] opacity-80">© 2026 All rights reserved</p>
+              <p className="text-[10px] opacity-75 mt-0.5">© 2026 All rights reserved</p>
             </div>
-
-            <HashBrandBadge isDark={isDark} />
           </div>
         </footer>
       </div>
