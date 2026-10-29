@@ -255,8 +255,8 @@ export function App() {
     return null;
   });
 
-  const [loginEmail, setLoginEmail] = useState('admin@efl3pl.com');
-  const [loginPassword, setLoginPassword] = useState('admin123');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
   const [customerRecords, setCustomerRecords] = useState<CustomerRecord[]>([]);
@@ -1268,50 +1268,6 @@ export function App() {
                   Launch Automation Portal
                 </button>
               </form>
-
-              <div
-                className={`mt-6 pt-5 border-t ${
-                  isDark ? 'border-slate-800' : 'border-slate-200'
-                }`}
-              >
-                <p
-                  className={`text-[11px] font-black uppercase tracking-wider mb-2.5 ${
-                    isDark ? 'text-slate-400' : 'text-slate-500'
-                  }`}
-                >
-                  Quick Role Sign-In
-                </p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginEmail('admin@efl3pl.com');
-                      setLoginPassword('admin123');
-                    }}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition cursor-pointer shadow-xs active:scale-95 ${
-                      isDark
-                        ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-orange-300'
-                        : 'bg-white hover:bg-orange-50/70 border-slate-200 hover:border-orange-300 text-slate-800 hover:text-orange-600 shadow-sm'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4 text-orange-500" /> Admin Role
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginEmail('user@efl3pl.com');
-                      setLoginPassword('user123');
-                    }}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition cursor-pointer shadow-xs active:scale-95 ${
-                      isDark
-                        ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-indigo-300'
-                        : 'bg-white hover:bg-indigo-50/70 border-slate-200 hover:border-indigo-300 text-slate-800 hover:text-indigo-600 shadow-sm'
-                    }`}
-                  >
-                    <UserIcon className="w-4 h-4 text-indigo-600" /> Operator Role
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
         </div>
