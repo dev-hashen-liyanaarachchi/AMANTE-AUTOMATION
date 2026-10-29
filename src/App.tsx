@@ -1280,7 +1280,7 @@ export function App() {
                     isDark ? 'text-white' : 'text-slate-900'
                   }`}
                 >
-                  Enterprise EFL 3PL AUTOMATION
+                  Enterprise EFL 3PL Automation
                 </h1>
                 <p className={`text-xs mt-1 font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   Sign in to access EFL 3PL LOGISTIC PARK CLOUD AUTOMATION
