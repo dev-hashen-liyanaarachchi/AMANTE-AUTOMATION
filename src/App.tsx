@@ -39,6 +39,7 @@ import {
   Boxes,
   ScanBarcode,
   ShoppingBag,
+  ScanLine,
 } from 'lucide-react';
 import {
   AppUser,
@@ -85,6 +86,7 @@ import { BulkMacroView } from './components/BulkMacroView';
 import { EcomInventoryCheckView } from './components/EcomInventoryCheckView';
 import { CityPakCreatorView } from './components/CityPakCreatorView';
 import { OutboundPlGeneratorView } from './components/OutboundPlGeneratorView';
+import { BarcodePickView } from './components/BarcodePickView';
 
 type SheetTabName =
   | 'BUTTON'
@@ -168,6 +170,13 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       description: 'Carton-level Packing List generator from HJ Inventory with Ctn & Part No sorting, GTIN cleanup, variance tracking, and individual Excel exports.',
       status: 'active',
       category: 'Outbound Logistics',
+    },
+    {
+      id: 'barcode-pick',
+      name: 'Barcode Pick',
+      description: 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.',
+      status: 'active',
+      category: 'B2B Logistics',
     },
   ],
 };
@@ -290,6 +299,17 @@ export function getModuleVisual(moduleId: string) {
         activeRing: 'ring-2 ring-teal-500 shadow-teal-500/40',
         textColor: 'text-teal-400',
         borderColor: 'border-teal-500',
+      };
+    case 'barcode-pick':
+      return {
+        icon: ScanLine,
+        name: 'Barcode Pick',
+        shortCode: 'BP',
+        category: 'Bulk Pick Allocation',
+        badgeBg: 'bg-gradient-to-tr from-cyan-600 via-blue-600 to-indigo-600 text-white shadow-cyan-500/30',
+        activeRing: 'ring-2 ring-cyan-500 shadow-cyan-500/40',
+        textColor: 'text-cyan-400',
+        borderColor: 'border-cyan-500',
       };
     default:
       return {
@@ -1910,6 +1930,12 @@ export function App() {
             />
           ) : selectedMacroId === 'outbound-pl-generator' ? (
             <OutboundPlGeneratorView
+              isDark={isDark}
+              selectedCustomer={selectedCustomer}
+              notify={notify}
+            />
+          ) : selectedMacroId === 'barcode-pick' ? (
+            <BarcodePickView
               isDark={isDark}
               selectedCustomer={selectedCustomer}
               notify={notify}
