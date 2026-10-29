@@ -539,15 +539,18 @@ export function App() {
       try {
         const dbMods = await fetchCustomerModulesFromDatabase('AMANTE');
         if (dbMods && dbMods.length > 0) {
-          setAmanteModules(
-            dbMods.map((m) => ({
+          const existingIds = new Set(dbMods.map((m) => m.id));
+          const missing = CUSTOMER_MODULES.AMANTE.filter((m) => !existingIds.has(m.id));
+          setAmanteModules([
+            ...dbMods.map((m) => ({
               id: m.id,
               name: m.name,
               description: m.description,
               status: m.status as any,
               category: m.category,
-            }))
-          );
+            })),
+            ...missing,
+          ]);
         }
       } catch (err) {
         console.warn('Silent module DB load error:', err);
@@ -560,15 +563,18 @@ export function App() {
       fetchCustomerModulesFromDatabase('AMANTE')
         .then((dbMods) => {
           if (dbMods && dbMods.length > 0) {
-            setAmanteModules(
-              dbMods.map((m) => ({
+            const existingIds = new Set(dbMods.map((m) => m.id));
+            const missing = CUSTOMER_MODULES.AMANTE.filter((m) => !existingIds.has(m.id));
+            setAmanteModules([
+              ...dbMods.map((m) => ({
                 id: m.id,
                 name: m.name,
                 description: m.description,
                 status: m.status as any,
                 category: m.category,
-              }))
-            );
+              })),
+              ...missing,
+            ]);
           }
         })
         .catch((err) => console.warn('Could not load modules:', err));
