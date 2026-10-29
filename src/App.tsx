@@ -1280,7 +1280,7 @@ export function App() {
                     isDark ? 'text-white' : 'text-slate-900'
                   }`}
                 >
-                  Enterprise 3PL Macro Cloud
+                  Enterprise 3PL  AMNATE Automation
                 </h1>
                 <p className={`text-xs mt-1 font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   Sign in to access warehouse automation pipelines
@@ -2066,7 +2066,7 @@ export function App() {
                         {okCount} OK
                       </span>
                       <span className="text-sm font-bold text-rose-600 font-mono">
-                        {issuCount} ISSU
+                        {issuCount} ISSUE
                       </span>
                     </div>
                     <div
@@ -2993,13 +2993,13 @@ export function App() {
           <div className="max-w-[1850px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <EflBrandBadge size="sm" isDark={isDark} />
-              <span className="text-xs font-medium">3PL Warehouse Pick & MRP Cloud Automation</span>
+              <span className="text-xs font-medium">3PL Warehouse Cloud Automation</span>
             </div>
 
             <div className="flex flex-col items-center justify-center text-center">
               <p className="text-[11px] sm:text-xs flex items-center gap-1.5 font-medium opacity-90">
                 <span>Made with</span>
-                <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 inline" />
+                <Heart className="w-3 h-3 text-pink-500 fill-pink-500/20 stroke-[2]" />
                 <span>by</span>
                 <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
                   Hash Software Solutions
