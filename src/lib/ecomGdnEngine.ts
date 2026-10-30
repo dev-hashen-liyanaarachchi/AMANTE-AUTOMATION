@@ -347,11 +347,11 @@ export function executeImportAndReconcile(
   }
 
   // 4. Discover Column Indices for Load Sheet
-  // VBA: Col D (3) = Load ID / Pick ID, Col F (5) = Order No, Col L (11) = Qty, Col M (12) = SKU
+  // Updated per user request: Load Qty column is now Col R (index 17) instead of Col L (index 11)
   const loadHeaders = loadRows[0].map((h) => cleanString(h).toLowerCase());
   let loadPickIdCol = 3; // Default Col D
   let loadOrderCol = 5; // Default Col F
-  let loadQtyCol = 11; // Default Col L
+  let loadQtyCol = 17; // Default Col R (0-based index 17)
   let loadSkuCol = 12; // Default Col M
 
   loadHeaders.forEach((h, idx) => {
@@ -359,12 +359,17 @@ export function executeImportAndReconcile(
       loadPickIdCol = idx;
     } else if (h === 'order no' || h === 'customer po' || h === 'order number' || h === 'po no') {
       loadOrderCol = idx;
-    } else if (h === 'qty' || h === 'scan qty' || h === 'dispatched qty' || h === 'net qty') {
-      loadQtyCol = idx;
     } else if (h === 'sku' || h === 'item sku' || h === 'clean sku' || h === 'part no') {
       loadSkuCol = idx;
+    } else if (idx === 17 || h === 'loaded qty' || h === 'load qty' || (idx >= 17 && h.includes('qty'))) {
+      loadQtyCol = idx;
     }
   });
+
+  // Fallback if table has fewer than 18 columns (e.g., older report format)
+  if (loadRows[0].length <= 17 && loadQtyCol === 17) {
+    loadQtyCol = Math.min(11, loadRows[0].length - 1);
+  }
 
   // 5. Clean Load Sheet: Keep matching outbound rows (strips "AMANTE-")
   const cleanedLoadRows: any[][] = [];
