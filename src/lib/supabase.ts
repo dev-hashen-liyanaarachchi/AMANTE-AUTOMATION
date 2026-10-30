@@ -647,6 +647,15 @@ export const DEFAULT_AMANTE_MODULES: AutomationModuleRecord[] = [
     category: 'B2B Logistics',
     sortOrder: 6,
   },
+  {
+    id: 'ecom-gdn',
+    customerCode: 'AMANTE',
+    name: 'ECOM GDN & Reconciliation',
+    description: 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.',
+    status: 'active',
+    category: 'Reconciliation & Dispatch',
+    sortOrder: 7,
+  },
 ];
 
 export async function fetchCustomerModulesFromDatabase(
@@ -984,7 +993,8 @@ VALUES
   ('ecom-inventory-check', 'AMANTE', 'ECOM Inventory Check', 'Customer & Sales Orders XLOOKUP match, SKU extraction, BG=0 inventory filtering, and stock allocation color coding.', 'active', 'Inventory Verification', 3),
   ('citypak-creator', 'AMANTE', 'CityPak Dispatch Creator', 'Auto-generates Citypak courier consignment manifests by Pick No with COD calculation & export.', 'active', 'Courier Dispatch', 4),
   ('outbound-pl-generator', 'AMANTE', 'AMANTE Outbound PL Generator', 'Carton-level Packing List generator from HJ Inventory with Ctn & Part No sorting, GTIN cleanup, variance tracking, and individual Excel exports.', 'active', 'Outbound Logistics', 5),
-  ('barcode-pick', 'AMANTE', 'Barcode Pick', 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.', 'active', 'B2B Logistics', 6)
+  ('barcode-pick', 'AMANTE', 'Barcode Pick', 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.', 'active', 'B2B Logistics', 6),
+  ('ecom-gdn', 'AMANTE', 'ECOM GDN & Reconciliation', 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.', 'active', 'Reconciliation & Dispatch', 7)
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
     description = EXCLUDED.description,

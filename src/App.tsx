@@ -87,6 +87,7 @@ import { EcomInventoryCheckView } from './components/EcomInventoryCheckView';
 import { CityPakCreatorView } from './components/CityPakCreatorView';
 import { OutboundPlGeneratorView } from './components/OutboundPlGeneratorView';
 import { BarcodePickView } from './components/BarcodePickView';
+import { EcomGdnView } from './components/EcomGdnView';
 
 type SheetTabName =
   | 'BUTTON'
@@ -177,6 +178,13 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       description: 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.',
       status: 'active',
       category: 'B2B Logistics',
+    },
+    {
+      id: 'ecom-gdn',
+      name: 'ECOM GDN & Reconciliation',
+      description: 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.',
+      status: 'active',
+      category: 'Reconciliation & Dispatch',
     },
   ],
 };
@@ -1942,6 +1950,12 @@ export function App() {
             />
           ) : selectedMacroId === 'barcode-pick' ? (
             <BarcodePickView
+              isDark={isDark}
+              selectedCustomer={selectedCustomer}
+              notify={notify}
+            />
+          ) : selectedMacroId === 'ecom-gdn' ? (
+            <EcomGdnView
               isDark={isDark}
               selectedCustomer={selectedCustomer}
               notify={notify}
