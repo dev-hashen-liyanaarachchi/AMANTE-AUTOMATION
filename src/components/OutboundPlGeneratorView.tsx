@@ -64,7 +64,12 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
   // Process Results
   const [result, setResult] = useState<OutboundPlProcessResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
+
+  // Queue Pagination
+  const [queuePage, setQueuePage] = useState(1);
+  const queuePageSize = 25;
 
   // Active View Tab
   const [activeTab, setActiveTab] = useState<'summary' | 'pl_detail'>('summary');
@@ -138,17 +143,9 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
       setInvFileName(file.name);
       setDetectedOrders(parsed.detectedOrders);
 
-      // Auto-populate summary orders if none entered yet
-      if (summaryOrders.length === 0 && parsed.detectedOrders.length > 0) {
-        const autoOrders: SummaryOrderInput[] = parsed.detectedOrders.map((o) => ({
-          orderNo: o,
-        }));
-        setSummaryOrders(autoOrders);
-      }
-
       notify(
         'success',
-        `Loaded "${file.name}" with ${parsed.items.length} inventory lines across ${parsed.detectedOrders.length} orders.`
+        `Loaded "${file.name}" with ${parsed.items.length.toLocaleString()} inventory lines across ${parsed.detectedOrders.length.toLocaleString()} orders.`
       );
     } catch (err: any) {
       notify('error', `Failed to parse inventory: ${err?.message || err}`);
@@ -286,24 +283,26 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
     }
 
     setIsProcessing(true);
-    try {
-      const res = executeOutboundPlProcess(inventoryItems, ordersToUse);
-      setResult(res);
+    setTimeout(() => {
+      try {
+        const res = executeOutboundPlProcess(inventoryItems, ordersToUse);
+        setResult(res);
 
-      if (res.packingLists.size > 0) {
-        const firstOrder = Array.from(res.packingLists.keys())[0];
-        setSelectedOrderForPl(firstOrder);
+        if (res.packingLists.size > 0) {
+          const firstOrder = Array.from(res.packingLists.keys())[0];
+          setSelectedOrderForPl(firstOrder);
+        }
+
+        notify(
+          'success',
+          `Successfully generated Packing Lists for ${res.packingLists.size} orders (${res.matchedCount} Matched, ${res.varianceCount} Variances).`
+        );
+      } catch (err: any) {
+        notify('error', `Process error: ${err?.message || err}`);
+      } finally {
+        setIsProcessing(false);
       }
-
-      notify(
-        'success',
-        `Successfully generated Packing Lists for ${res.packingLists.size} orders (${res.matchedCount} Matched, ${res.varianceCount} Variances).`
-      );
-    } catch (err: any) {
-      notify('error', `Process error: ${err?.message || err}`);
-    } finally {
-      setIsProcessing(false);
-    }
+    }, 60);
   };
 
   // 6. Clear All Data (Matching VBA Clear_All_Data)
@@ -316,47 +315,57 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
     setOrdersFileName('');
     setResult(null);
     setSelectedOrderForPl('');
+    setQueuePage(1);
     notify('info', 'All data cleared successfully.');
   };
 
   // 7. Single PL Export
   const handleExportSinglePl = async (orderNo: string) => {
-    if (!result) return;
+    if (!result || isExporting) return;
     const pl = result.packingLists.get(orderNo);
     if (!pl) {
       notify('error', `Packing list for order ${orderNo} not found.`);
       return;
     }
+    setIsExporting(true);
     try {
       notify('info', `Exporting AMANTE PACKING LIST - ${orderNo}.xlsx...`);
       await exportSinglePackingList(pl);
       notify('success', `Exported AMANTE PACKING LIST - ${orderNo}.xlsx`);
     } catch (err: any) {
       notify('error', `Export failed: ${err?.message || err}`);
+    } finally {
+      setIsExporting(false);
     }
   };
 
   // 8. Export All PLs as ZIP
   const handleExportAllZip = async () => {
-    if (!result || result.packingLists.size === 0) return;
+    if (!result || result.packingLists.size === 0 || isExporting) return;
+    setIsExporting(true);
     try {
       notify('info', `Generating ZIP archive for ${result.packingLists.size} Packing Lists...`);
       await exportAllPackingListsZip(result);
       notify('success', 'Downloaded all Packing Lists & Summary in ZIP package!');
     } catch (err: any) {
       notify('error', `ZIP export failed: ${err?.message || err}`);
+    } finally {
+      setIsExporting(false);
     }
   };
 
   // 9. Export Summary Sheet Excel (matching Image 1)
   const handleExportSummaryExcel = async () => {
-    if (!result || result.summaryRows.length === 0) return;
+    if (!result || result.summaryRows.length === 0 || isExporting) return;
+    setIsExporting(true);
     try {
       notify('info', 'Exporting Amante PL Summary sheet...');
       await exportSummarySheetExcel(result.summaryRows);
       notify('success', 'Summary sheet exported successfully!');
     } catch (err: any) {
       notify('error', `Summary export failed: ${err?.message || err}`);
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -448,16 +457,16 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
 
             <button
               onClick={handleRunProcess}
-              disabled={isProcessing || inventoryItems.length === 0}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all cursor-pointer ${
-                isProcessing || inventoryItems.length === 0
-                  ? 'bg-slate-400 cursor-not-allowed opacity-60'
-                  : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-500 active:scale-95 shadow-emerald-600/25'
+              disabled={isProcessing || isExporting || inventoryItems.length === 0}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all ${
+                isProcessing || isExporting || inventoryItems.length === 0
+                  ? 'bg-slate-500 cursor-not-allowed opacity-60 pointer-events-none'
+                  : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-500 active:scale-95 shadow-emerald-600/25 cursor-pointer'
               }`}
             >
               {isProcessing ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
                   Generating PLs...
                 </>
               ) : (
@@ -472,18 +481,28 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
               <>
                 <button
                   onClick={handleExportAllZip}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer shadow-teal-600/20"
+                  disabled={isExporting || isProcessing}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black text-white shadow-md transition-all shadow-teal-600/20 ${
+                    isExporting || isProcessing
+                      ? 'bg-teal-800/60 cursor-not-allowed opacity-60 pointer-events-none'
+                      : 'bg-teal-600 hover:bg-teal-500 active:scale-95 cursor-pointer'
+                  }`}
                 >
-                  <Archive className="w-4 h-4" />
-                  Download All PLs (ZIP)
+                  {isExporting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Archive className="w-4 h-4" />}
+                  <span>{isExporting ? 'Packaging ZIP...' : 'Download All PLs (ZIP)'}</span>
                 </button>
 
                 <button
                   onClick={handleExportSummaryExcel}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer border border-slate-700"
+                  disabled={isExporting || isProcessing}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black text-white shadow-md transition-all border border-slate-700 ${
+                    isExporting || isProcessing
+                      ? 'bg-slate-800/60 cursor-not-allowed opacity-60 pointer-events-none'
+                      : 'bg-slate-800 hover:bg-slate-700 active:scale-95 cursor-pointer'
+                  }`}
                 >
-                  <Download className="w-4 h-4 text-emerald-400" />
-                  Export Summary
+                  {isExporting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-emerald-400" />}
+                  <span>{isExporting ? 'Exporting...' : 'Export Summary'}</span>
                 </button>
 
                 <button
@@ -786,76 +805,117 @@ export const OutboundPlGeneratorView: React.FC<OutboundPlGeneratorViewProps> = (
               </div>
             </div>
 
-            <div className="overflow-x-auto max-h-[280px] overflow-y-auto mt-3">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-teal-900/20 text-[10px] font-black uppercase text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                    <th className="p-2 w-10 text-center">#</th>
-                    <th className="p-2">Order No</th>
-                    <th className="p-2 text-right">Pick QTY (Expected)</th>
-                    <th className="p-2 text-center">Inventory Match</th>
-                    <th className="p-2 w-10 text-center">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {summaryOrders.map((o, idx) => {
-                    const invPcs = inventoryMatchMap.get(o.orderNo.toUpperCase());
-                    const hasInv = invPcs !== undefined;
-                    const isQtyMatching =
-                      o.expectedQty !== undefined && invPcs !== undefined && o.expectedQty === invPcs;
+            {(() => {
+              const totalQueuePages = Math.max(1, Math.ceil(summaryOrders.length / queuePageSize));
+              const startIdx = (queuePage - 1) * queuePageSize;
+              const paginatedQueue = summaryOrders.slice(startIdx, startIdx + queuePageSize);
 
-                    return (
-                      <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                        <td className="p-2 text-center text-slate-400 font-mono text-[10px]">{idx + 1}</td>
-                        <td className="p-2 font-mono font-bold text-slate-900 dark:text-white">
-                          {o.orderNo}
-                        </td>
-                        <td className="p-2 text-right">
-                          <div className="inline-flex items-center gap-1.5 justify-end">
-                            <input
-                              type="number"
-                              min="0"
-                              value={o.expectedQty ?? ''}
-                              placeholder="Enter Pick Qty..."
-                              onChange={(e) => handleUpdatePickQty(idx, e.target.value)}
-                              className="w-28 px-2 py-1 text-xs font-mono font-black rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-right text-slate-900 dark:text-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                            />
-                            <span className="text-[10px] font-bold text-slate-400">PCS</span>
-                          </div>
-                        </td>
-                        <td className="p-2 text-center">
-                          {hasInv ? (
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                isQtyMatching
-                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300'
-                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300'
-                              }`}
-                            >
-                              {invPcs} PCS in INV
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                              Not in INV
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteOrder(idx)}
-                            className="p-1 text-slate-400 hover:text-rose-500 transition cursor-pointer"
-                            title="Remove order"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+              return (
+                <>
+                  <div className="overflow-x-auto max-h-[300px] overflow-y-auto mt-3">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-teal-900/20 text-[10px] font-black uppercase text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                          <th className="p-2 w-10 text-center">#</th>
+                          <th className="p-2">Order No</th>
+                          <th className="p-2 text-right">Pick QTY (Expected)</th>
+                          <th className="p-2 text-center">Inventory Match</th>
+                          <th className="p-2 w-10 text-center">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                        {paginatedQueue.map((o, pIdx) => {
+                          const idx = startIdx + pIdx;
+                          const invPcs = inventoryMatchMap.get(o.orderNo.toUpperCase());
+                          const hasInv = invPcs !== undefined;
+                          const isQtyMatching =
+                            o.expectedQty !== undefined && invPcs !== undefined && o.expectedQty === invPcs;
+
+                          return (
+                            <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                              <td className="p-2 text-center text-slate-400 font-mono text-[10px]">{idx + 1}</td>
+                              <td className="p-2 font-mono font-bold text-slate-900 dark:text-white">
+                                {o.orderNo}
+                              </td>
+                              <td className="p-2 text-right">
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={o.expectedQty ?? ''}
+                                    placeholder="Enter Pick Qty..."
+                                    onChange={(e) => handleUpdatePickQty(idx, e.target.value)}
+                                    className="w-28 px-2 py-1 text-xs font-mono font-black rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-right text-slate-900 dark:text-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                                  />
+                                  <span className="text-[10px] font-bold text-slate-400">PCS</span>
+                                </div>
+                              </td>
+                              <td className="p-2 text-center">
+                                {hasInv ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      isQtyMatching
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300'
+                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300'
+                                    }`}
+                                  >
+                                    {invPcs} PCS in INV
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                    Not in INV
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOrder(idx)}
+                                  className="p-1 text-slate-400 hover:text-rose-500 transition cursor-pointer"
+                                  title="Remove order"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {totalQueuePages > 1 && (
+                    <div className="flex items-center justify-between text-xs pt-3 mt-2 border-t border-teal-500/20 text-slate-500">
+                      <span>
+                        Showing {startIdx + 1} - {Math.min(startIdx + queuePageSize, summaryOrders.length)} of{' '}
+                        {summaryOrders.length} orders
+                      </span>
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
+                          disabled={queuePage === 1}
+                          className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                        >
+                          Prev
+                        </button>
+                        <span className="px-2 font-mono">
+                          Page {queuePage} / {totalQueuePages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setQueuePage((p) => Math.min(totalQueuePages, p + 1))}
+                          disabled={queuePage === totalQueuePages}
+                          className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

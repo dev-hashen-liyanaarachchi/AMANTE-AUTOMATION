@@ -883,10 +883,10 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
             <button
               onClick={handleRunProcess}
               disabled={isProcessing}
-              className={`px-5 py-2 rounded-xl text-xs font-black text-white flex items-center space-x-2 transition-all cursor-pointer shadow-lg active:scale-95 border-2 ${
+              className={`px-5 py-2 rounded-xl text-xs font-black text-white flex items-center space-x-2 transition-all shadow-lg border-2 ${
                 isProcessing
-                  ? 'bg-indigo-700 border-indigo-500 opacity-60 cursor-not-allowed'
-                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 shadow-emerald-600/30'
+                  ? 'bg-indigo-700 border-indigo-500 opacity-60 cursor-not-allowed pointer-events-none'
+                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 shadow-emerald-600/30 cursor-pointer active:scale-95'
               }`}
             >
               {isProcessing ? (
@@ -915,20 +915,36 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
               <button
                 onClick={() => handleExportZip('split_pos')}
                 disabled={isExporting}
-                className="px-4 py-2 rounded-xl border-2 text-xs font-black text-white bg-indigo-600 hover:bg-indigo-500 border-indigo-400 shadow-md shadow-indigo-600/20 flex items-center space-x-2 cursor-pointer active:scale-95"
+                className={`px-4 py-2 rounded-xl border-2 text-xs font-black text-white bg-indigo-600 hover:bg-indigo-500 border-indigo-400 shadow-md shadow-indigo-600/20 flex items-center space-x-2 transition-all ${
+                  isExporting
+                    ? 'opacity-60 cursor-not-allowed pointer-events-none'
+                    : 'cursor-pointer active:scale-95'
+                }`}
               >
-                <FolderArchive className="w-4 h-4" />
-                <span>Export Split POs (ZIP)</span>
+                {isExporting ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FolderArchive className="w-4 h-4" />
+                )}
+                <span>{isExporting ? 'Exporting ZIP...' : 'Export Split POs (ZIP)'}</span>
               </button>
 
               {/* Export Combined POs (ZIP) - VBA ExportToExcel2 */}
               <button
                 onClick={() => handleExportZip('combined_pos')}
                 disabled={isExporting}
-                className="px-4 py-2 rounded-xl border-2 text-xs font-black text-white bg-blue-600 hover:bg-blue-500 border-blue-400 shadow-md shadow-blue-600/20 flex items-center space-x-2 cursor-pointer active:scale-95"
+                className={`px-4 py-2 rounded-xl border-2 text-xs font-black text-white bg-blue-600 hover:bg-blue-500 border-blue-400 shadow-md shadow-blue-600/20 flex items-center space-x-2 transition-all ${
+                  isExporting
+                    ? 'opacity-60 cursor-not-allowed pointer-events-none'
+                    : 'cursor-pointer active:scale-95'
+                }`}
               >
-                <Download className="w-4 h-4" />
-                <span>Export Combined POs (ZIP)</span>
+                {isExporting ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>{isExporting ? 'Exporting Combined...' : 'Export Combined POs (ZIP)'}</span>
               </button>
             </div>
           </div>

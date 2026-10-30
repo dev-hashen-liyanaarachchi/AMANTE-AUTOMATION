@@ -2199,13 +2199,20 @@ export function App() {
                   {/* Step 2: Generate Picks */}
                   <button
                     onClick={handlePickCreate}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-500 text-slate-950 text-xs font-black shadow-lg shadow-orange-500/30 hover:shadow-orange-500/50 active:scale-95 transition cursor-pointer border border-orange-400/40"
+                    disabled={isBusy}
+                    className={`flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-500 text-slate-950 text-xs font-black shadow-lg shadow-orange-500/30 hover:shadow-orange-500/50 active:scale-95 transition border border-orange-400/40 ${
+                      isBusy ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                    }`}
                   >
                     <span className="w-5 h-5 rounded-full bg-slate-950/20 text-slate-950 font-mono text-[11px] flex items-center justify-center font-black">
                       2
                     </span>
-                    <Play className="w-4 h-4 fill-slate-950" />
-                    <span>Generate Picks</span>
+                    {isBusy ? (
+                      <RefreshCw className="w-4 h-4 animate-spin text-slate-950" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-slate-950" />
+                    )}
+                    <span>{isBusy ? 'Processing...' : 'Generate Picks'}</span>
                   </button>
 
                   <div
@@ -2229,7 +2236,12 @@ export function App() {
                     </span>
                     <button
                       onClick={() => handleTrackingUpdate('CP')}
-                      className={`px-3 py-1.5 rounded-lg border-2 text-xs font-black transition cursor-pointer mr-1.5 shadow-xs active:scale-95 ${
+                      disabled={isBusy}
+                      className={`px-3 py-1.5 rounded-lg border-2 text-xs font-black transition mr-1.5 shadow-xs active:scale-95 ${
+                        isBusy
+                          ? 'opacity-60 cursor-not-allowed pointer-events-none'
+                          : 'cursor-pointer'
+                      } ${
                         isDark
                           ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border-sky-500/40'
                           : 'bg-sky-500 hover:bg-sky-600 text-white border-sky-600 shadow-sm'
@@ -2239,7 +2251,12 @@ export function App() {
                     </button>
                     <button
                       onClick={() => handleTrackingUpdate('DZ')}
-                      className={`px-3 py-1.5 rounded-lg border-2 text-xs font-black transition cursor-pointer shadow-xs active:scale-95 ${
+                      disabled={isBusy}
+                      className={`px-3 py-1.5 rounded-lg border-2 text-xs font-black transition shadow-xs active:scale-95 ${
+                        isBusy
+                          ? 'opacity-60 cursor-not-allowed pointer-events-none'
+                          : 'cursor-pointer'
+                      } ${
                         isDark
                           ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border-indigo-500/40'
                           : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700 shadow-sm'
@@ -2258,18 +2275,24 @@ export function App() {
                   {/* Step 4: Export Pick & QR */}
                   <button
                     onClick={handleExportPickSheets}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition cursor-pointer border border-emerald-500/40"
+                    disabled={isBusy}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition border border-emerald-500/40 ${
+                      isBusy ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                    }`}
                   >
-                    <Download className="w-4 h-4" />
+                    {isBusy ? <RefreshCw className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4" />}
                     <span>Export Pick & QR</span>
                   </button>
 
                   {/* Step 5: Allocate & Export MRP */}
                   <button
                     onClick={handleMrpProcessAndExport}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white text-xs font-black shadow-md shadow-indigo-600/30 transition cursor-pointer border border-indigo-400/30"
+                    disabled={isBusy}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white text-xs font-black shadow-md shadow-indigo-600/30 transition border border-indigo-400/30 ${
+                      isBusy ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                    }`}
                   >
-                    <Database className="w-4 h-4" />
+                    {isBusy ? <RefreshCw className="w-4 h-4 animate-spin text-white" /> : <Database className="w-4 h-4" />}
                     <span>Allocate & Export MRP</span>
                   </button>
                 </div>
@@ -2277,7 +2300,10 @@ export function App() {
                 {/* Reset Button (Clears all data and queue) */}
                 <button
                   onClick={handleClearAllData}
-                  className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border-2 text-xs font-black transition cursor-pointer shadow-xs active:scale-95 ${
+                  disabled={isBusy}
+                  className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border-2 text-xs font-black transition shadow-xs active:scale-95 ${
+                    isBusy ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                  } ${
                     isDark
                       ? 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/30 text-rose-400'
                       : 'bg-rose-50 hover:bg-rose-100 border-rose-200 hover:border-rose-300 text-rose-700 shadow-sm'

@@ -49,6 +49,7 @@ export const EcomInventoryCheckView: React.FC<EcomInventoryCheckViewProps> = ({
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [result, setResult] = useState<EcomProcessingResult | null>(null);
 
   // Active view tab
@@ -113,78 +114,83 @@ export const EcomInventoryCheckView: React.FC<EcomInventoryCheckViewProps> = ({
     }
 
     setIsProcessing(true);
-    try {
-      // Build high-speed SKU cross-reference maps from Master SKU Database
-      const skuLookup = buildSkuLookupMap(masterSkuRows);
+    setTimeout(() => {
+      try {
+        // Build high-speed SKU cross-reference maps from Master SKU Database
+        const skuLookup = buildSkuLookupMap(masterSkuRows);
 
-      // Step 1: Parse Customer Orders
-      const cusResult = parseCustomerOrders(
-        cusFiles.map((c) => ({ name: c.file.name, buffer: c.buffer }))
-      );
-
-      // Step 2: Parse Sales Orders
-      const salesResult = parseSalesOrders(
-        salesFiles.map((s) => ({ name: s.file.name, buffer: s.buffer }))
-      );
-
-      // Step 3: Process & Clean Inventory (Pick Id == 0) with full SKU & Barcode resolution
-      const invResult = processInventoryReport(
-        {
-          name: invFile.file.name,
-          buffer: invFile.buffer,
-        },
-        skuLookup
-      );
-
-      // Step 4: Run Matching & Sequential Inventory Allocation
-      const combinedLogs: EcomLoadLog[] = [
-        ...cusResult.logs,
-        ...salesResult.logs,
-        ...invResult.logs,
-      ];
-
-      const res = runEcomInventoryMatching(
-        cusResult.orderNumbers,
-        salesResult.rows,
-        salesResult.headers,
-        salesResult.amColIdx,
-        invResult.invDict,
-        invResult.keptCount,
-        invResult.deleteCount,
-        invResult.bgColLetter,
-        invResult.cleanedRows,
-        invResult.headers,
-        combinedLogs,
-        skuLookup,
-        invResult.totalWarehouseStock
-      );
-
-      setResult(res);
-      notify('success', 'ECOM Inventory Check completed successfully!');
-
-      if (res.summary.unmatchedCusOrdersCount > 0) {
-        notify(
-          'info',
-          `⚠️ Warning: ${res.summary.unmatchedCusOrdersCount} Customer Orders not found in Sales Orders!`
+        // Step 1: Parse Customer Orders
+        const cusResult = parseCustomerOrders(
+          cusFiles.map((c) => ({ name: c.file.name, buffer: c.buffer }))
         );
+
+        // Step 2: Parse Sales Orders
+        const salesResult = parseSalesOrders(
+          salesFiles.map((s) => ({ name: s.file.name, buffer: s.buffer }))
+        );
+
+        // Step 3: Process & Clean Inventory (Pick Id == 0) with full SKU & Barcode resolution
+        const invResult = processInventoryReport(
+          {
+            name: invFile.file.name,
+            buffer: invFile.buffer,
+          },
+          skuLookup
+        );
+
+        // Step 4: Run Matching & Sequential Inventory Allocation
+        const combinedLogs: EcomLoadLog[] = [
+          ...cusResult.logs,
+          ...salesResult.logs,
+          ...invResult.logs,
+        ];
+
+        const res = runEcomInventoryMatching(
+          cusResult.orderNumbers,
+          salesResult.rows,
+          salesResult.headers,
+          salesResult.amColIdx,
+          invResult.invDict,
+          invResult.keptCount,
+          invResult.deleteCount,
+          invResult.bgColLetter,
+          invResult.cleanedRows,
+          invResult.headers,
+          combinedLogs,
+          skuLookup,
+          invResult.totalWarehouseStock
+        );
+
+        setResult(res);
+        notify('success', 'ECOM Inventory Check completed successfully!');
+
+        if (res.summary.unmatchedCusOrdersCount > 0) {
+          notify(
+            'info',
+            `⚠️ Warning: ${res.summary.unmatchedCusOrdersCount} Customer Orders not found in Sales Orders!`
+          );
+        }
+      } catch (err: any) {
+        console.error(err);
+        notify('error', `Process execution failed: ${err?.message || err}`);
+      } finally {
+        setIsProcessing(false);
       }
-    } catch (err: any) {
-      console.error(err);
-      notify('error', `Process execution failed: ${err?.message || err}`);
-    } finally {
-      setIsProcessing(false);
-    }
+    }, 60);
   };
 
   // Download Excel
   const handleDownloadExcel = async () => {
-    if (!result) return;
+    if (!result || isExporting) return;
+    setIsExporting(true);
     try {
       notify('info', 'Generating Excel report with styled colors...');
       await exportEcomInventoryExcel(result);
       notify('success', 'Excel report downloaded successfully!');
     } catch (err: any) {
       notify('error', `Failed to export Excel: ${err?.message || err}`);
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -271,16 +277,16 @@ export const EcomInventoryCheckView: React.FC<EcomInventoryCheckViewProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={handleRunAllProcesses}
-              disabled={isProcessing || cusFiles.length === 0 || salesFiles.length === 0 || !invFile}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all cursor-pointer ${
-                isProcessing || cusFiles.length === 0 || salesFiles.length === 0 || !invFile
-                  ? 'bg-slate-400 cursor-not-allowed opacity-60'
-                  : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 active:scale-95 shadow-cyan-500/25'
+              disabled={isProcessing || isExporting || cusFiles.length === 0 || salesFiles.length === 0 || !invFile}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all ${
+                isProcessing || isExporting || cusFiles.length === 0 || salesFiles.length === 0 || !invFile
+                  ? 'bg-slate-400 cursor-not-allowed opacity-60 pointer-events-none'
+                  : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 active:scale-95 shadow-cyan-500/25 cursor-pointer'
               }`}
             >
               {isProcessing ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
                   Processing...
                 </>
               ) : (
@@ -295,14 +301,20 @@ export const EcomInventoryCheckView: React.FC<EcomInventoryCheckViewProps> = ({
               <>
                 <button
                   onClick={handleDownloadExcel}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer shadow-emerald-600/20"
+                  disabled={isExporting || isProcessing}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black text-white shadow-md transition-all shadow-emerald-600/20 ${
+                    isExporting || isProcessing
+                      ? 'bg-emerald-800/60 cursor-not-allowed opacity-60 pointer-events-none'
+                      : 'bg-emerald-600 hover:bg-emerald-500 active:scale-95 cursor-pointer'
+                  }`}
                 >
-                  <Download className="w-4 h-4" />
-                  Export Excel (.xlsx)
+                  {isExporting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  <span>{isExporting ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
                 </button>
 
                 <button
                   onClick={handleCopyEmail}
+                  disabled={isExporting || isProcessing}
                   className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer shadow-indigo-600/20"
                 >
                   <Copy className="w-4 h-4" />

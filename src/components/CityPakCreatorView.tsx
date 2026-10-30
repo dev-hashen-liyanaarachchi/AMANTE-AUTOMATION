@@ -68,6 +68,7 @@ export const CityPakCreatorView: React.FC<CityPakCreatorViewProps> = ({
   // Result state
   const [result, setResult] = useState<CitypakProcessResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
 
   // Table filter & search
@@ -136,37 +137,42 @@ export const CityPakCreatorView: React.FC<CityPakCreatorViewProps> = ({
     }
 
     setIsProcessing(true);
-    try {
-      const res = generateCitypakRows(reportRows, targetPick, senderConfig);
-      setResult(res);
+    setTimeout(() => {
+      try {
+        const res = generateCitypakRows(reportRows, targetPick, senderConfig);
+        setResult(res);
 
-      if (res.rows.length === 0) {
-        notify(
-          'info',
-          `No orders found matching Pick No "${targetPick}". Check Pick No criteria.`
-        );
-      } else {
-        notify(
-          'success',
-          `Generated CityPak manifest with ${res.rows.length} consignments (${res.summary.codOrdersCount} COD, ${res.summary.prepaidOrdersCount} Prepaid).`
-        );
+        if (res.rows.length === 0) {
+          notify(
+            'info',
+            `No orders found matching Pick No "${targetPick}". Check Pick No criteria.`
+          );
+        } else {
+          notify(
+            'success',
+            `Generated CityPak manifest with ${res.rows.length} consignments (${res.summary.codOrdersCount} COD, ${res.summary.prepaidOrdersCount} Prepaid).`
+          );
+        }
+      } catch (err: any) {
+        notify('error', `Failed to generate manifest: ${err?.message || err}`);
+      } finally {
+        setIsProcessing(false);
       }
-    } catch (err: any) {
-      notify('error', `Failed to generate manifest: ${err?.message || err}`);
-    } finally {
-      setIsProcessing(false);
-    }
+    }, 60);
   };
 
   // Export Excel
   const handleExportExcel = async () => {
-    if (!result || result.rows.length === 0) return;
+    if (!result || result.rows.length === 0 || isExporting) return;
+    setIsExporting(true);
     try {
       notify('info', 'Exporting CityPak upload file...');
       await exportCitypakExcel(result, selectedPickNo || customPickInput);
       notify('success', 'CityPak Excel sheet exported successfully!');
     } catch (err: any) {
       notify('error', `Export failed: ${err?.message || err}`);
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -272,16 +278,16 @@ export const CityPakCreatorView: React.FC<CityPakCreatorViewProps> = ({
 
             <button
               onClick={() => handleGenerateManifest()}
-              disabled={isProcessing || reportRows.length === 0}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all cursor-pointer ${
-                isProcessing || reportRows.length === 0
-                  ? 'bg-slate-400 cursor-not-allowed opacity-60'
-                  : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 active:scale-95 shadow-amber-500/25'
+              disabled={isProcessing || isExporting || reportRows.length === 0}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs text-white shadow-md transition-all ${
+                isProcessing || isExporting || reportRows.length === 0
+                  ? 'bg-slate-400 cursor-not-allowed opacity-60 pointer-events-none'
+                  : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 active:scale-95 shadow-amber-500/25 cursor-pointer'
               }`}
             >
               {isProcessing ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
                   Generating...
                 </>
               ) : (
@@ -296,14 +302,20 @@ export const CityPakCreatorView: React.FC<CityPakCreatorViewProps> = ({
               <>
                 <button
                   onClick={handleExportExcel}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer shadow-emerald-600/20"
+                  disabled={isExporting || isProcessing}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black text-white shadow-md transition-all shadow-emerald-600/20 ${
+                    isExporting || isProcessing
+                      ? 'bg-emerald-800/60 cursor-not-allowed opacity-60 pointer-events-none'
+                      : 'bg-emerald-600 hover:bg-emerald-500 active:scale-95 cursor-pointer'
+                  }`}
                 >
-                  <Download className="w-4 h-4" />
-                  Export Excel (.xlsx)
+                  {isExporting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  <span>{isExporting ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
                 </button>
 
                 <button
                   onClick={handleCopyEmail}
+                  disabled={isExporting || isProcessing}
                   className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-xs font-black text-white shadow-md transition-all cursor-pointer shadow-indigo-600/20"
                 >
                   <Copy className="w-4 h-4" />
