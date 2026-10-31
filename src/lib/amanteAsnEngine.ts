@@ -388,6 +388,11 @@ export function cleanGtinString(val: any): string {
   let s = cleanText(val);
   if (s.toUpperCase().startsWith('AMANTE-')) {
     s = s.substring(7).trim();
+  } else if (s.toUpperCase().startsWith('AMANTE_')) {
+    s = s.substring(7).trim();
+  } else if (s.toUpperCase().startsWith('AMANTE')) {
+    s = s.substring(6).trim();
+    if (s.startsWith('-') || s.startsWith('_')) s = s.substring(1).trim();
   }
   // Check for scientific notation like 8.903129461627E12
   if (s.includes('e') || s.includes('E')) {
@@ -475,6 +480,16 @@ export function getDefaultHuIdPrefix(d: Date = new Date()): string {
 export async function parseExcelTo2D(file: File): Promise<any[][]> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true, raw: false });
+  // Find first sheet that actually has rows
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    if (ws && ws['!ref']) {
+      const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) as any[][];
+      if (data && data.length > 1) {
+        return data;
+      }
+    }
+  }
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) return [];
   const ws = wb.Sheets[firstSheetName];
@@ -490,27 +505,94 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
   const records: RawItemRecord[] = [];
   if (!rawRows || rawRows.length < 2) return records;
 
-  let colWh = 0;
-  let colClient = 1;
-  let colItem = 2;
-  let colInvType = 3;
-  let colDesc = 4;
-  let colUom = 5;
-  let colClass = 7;
+  // Find header row (check first 5 rows for 'item number' or 'warehouse')
+  let headerRowIdx = 0;
+  for (let i = 0; i < Math.min(rawRows.length, 5); i++) {
+    const rowStr = (rawRows[i] || []).map((c) => cleanText(c).toLowerCase()).join(' ');
+    if (rowStr.includes('item number') || (rowStr.includes('warehouse') && rowStr.includes('client'))) {
+      headerRowIdx = i;
+      break;
+    }
+  }
 
-  // Header discovery
-  const headers = rawRows[0].map((h) => cleanText(h).toLowerCase());
+  let colWh = -1;
+  let colClient = -1;
+  let colItem = -1;
+  let colInvType = -1;
+  let colDesc = -1;
+  let colUom = -1;
+  let colClass = -1;
+
+  const headers = (rawRows[headerRowIdx] || []).map((h) => cleanText(h).toLowerCase());
+
+  // Pass 1: Exact matches (avoids 'alternate item number' collision)
   headers.forEach((h, idx) => {
-    if (h.includes('warehouse') || h === 'wh_id') colWh = idx;
-    else if (h.includes('client') || h === 'client_code') colClient = idx;
-    else if (h.includes('item number') || h === 'item' || h === 'item_number') colItem = idx;
-    else if (h.includes('inventory type') || h === 'inventory_type') colInvType = idx;
-    else if (h.includes('description') || h === 'desc') colDesc = idx;
-    else if (h === 'uom') colUom = idx;
-    else if (h.includes('class') || h === 'class_id') colClass = idx;
+    if (h === 'item number' || h === 'item_number' || h === 'item no' || h === 'item') {
+      colItem = idx;
+    } else if (h === 'warehouse id' || h === 'warehouse' || h === 'wh_id' || h === 'wh id') {
+      colWh = idx;
+    } else if (h === 'client code' || h === 'client' || h === 'client_code') {
+      colClient = idx;
+    } else if (h === 'inventory type' || h === 'inventory_type' || h === 'inv type') {
+      colInvType = idx;
+    } else if (h === 'description' || h === 'item description' || h === 'desc') {
+      colDesc = idx;
+    } else if (h === 'uom' || h === 'unit' || h === 'uon') {
+      colUom = idx;
+    } else if (h === 'class id' || h === 'class_id' || h === 'class') {
+      colClass = idx;
+    }
   });
 
-  for (let r = 1; r < rawRows.length; r++) {
+  // Pass 2: Fallback searches (strictly ignoring 'alternate')
+  if (colItem === -1) {
+    headers.forEach((h, idx) => {
+      if (!h.includes('alternate') && (h.includes('item number') || h.includes('item_no') || h.includes('item'))) {
+        colItem = idx;
+      }
+    });
+  }
+  if (colWh === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('warehouse') || h.includes('wh')) colWh = idx;
+    });
+  }
+  if (colClient === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('client')) colClient = idx;
+    });
+  }
+  if (colInvType === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('inventory') || h.includes('inv')) colInvType = idx;
+    });
+  }
+  if (colDesc === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('desc')) colDesc = idx;
+    });
+  }
+  if (colUom === -1) {
+    headers.forEach((h, idx) => {
+      if (h === 'uom' || h === 'uon' || h.startsWith('uom')) colUom = idx;
+    });
+  }
+  if (colClass === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('class')) colClass = idx;
+    });
+  }
+
+  // Pass 3: Positional fallbacks based on standard template
+  if (colItem === -1) colItem = 2; // Column C
+  if (colWh === -1) colWh = 0;     // Column A
+  if (colClient === -1) colClient = 1; // Column B
+  if (colInvType === -1) colInvType = 3; // Column D
+  if (colDesc === -1) colDesc = 4; // Column E
+  if (colUom === -1) colUom = 5;   // Column F
+  if (colClass === -1) colClass = 7; // Column H
+
+  for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
     const row = rawRows[r];
     if (!row) continue;
     const rawItem = cleanText(row[colItem]);
