@@ -629,35 +629,69 @@ export function standardizeCustomerPl(
 ): PlLineItem[] {
   if (!rawPlRows || rawPlRows.length === 0) return [];
 
-  // Check if this is already an ADV format (Headers: PO No, Ctn No, Description, Part No, Size, Qty, GTIN NO, INVOICE)
-  const firstRow = rawPlRows[0].map((c) => cleanText(c).toLowerCase());
-  const isAdvFormat =
-    firstRow.includes('po no') &&
-    firstRow.includes('ctn no') &&
-    firstRow.includes('gtin no');
+  // Check if this is an ADV format across first 5 rows
+  let isAdv = false;
+  let advHeaderIdx = 0;
 
-  if (isAdvFormat) {
-    return parseAlreadyAdvPl(rawPlRows, detectedInvoice);
+  for (let r = 0; r < Math.min(rawPlRows.length, 5); r++) {
+    const rowStr = (rawPlRows[r] || []).map((c) => cleanText(c).toLowerCase()).join(' ');
+    const hasOrder = rowStr.includes('po no') || rowStr.includes('order no') || rowStr.includes('po') || rowStr.includes('order');
+    const hasCtn = rowStr.includes('ctn no') || rowStr.includes('carton') || rowStr.includes('ctn');
+    const hasGtin = rowStr.includes('gtin no') || rowStr.includes('gtin') || rowStr.includes('barcode');
+    const hasQty = rowStr.includes('qty') || rowStr.includes('quantity');
+    if ((hasOrder || hasCtn) && hasGtin && (hasQty || rowStr.includes('part no'))) {
+      isAdv = true;
+      advHeaderIdx = r;
+      break;
+    }
+  }
+
+  if (isAdv) {
+    return parseAlreadyAdvPl(rawPlRows, detectedInvoice, advHeaderIdx);
   }
 
   // Otherwise, process as Bulk Format with Size Grid (VBA ADVBULK1 -> ADVBULK10)
   return parseBulkPlGrid(rawPlRows, skuLookupMap, detectedInvoice);
 }
 
-function parseAlreadyAdvPl(rawRows: any[][], invoiceNo: string): PlLineItem[] {
+function parseAlreadyAdvPl(
+  rawRows: any[][],
+  invoiceNo: string,
+  headerRowIdx: number = 0
+): PlLineItem[] {
   const items: PlLineItem[] = [];
-  const headers = rawRows[0].map((h) => cleanText(h).toLowerCase());
+  const headers = (rawRows[headerRowIdx] || []).map((h) => cleanText(h).toLowerCase());
 
-  const colPo = headers.indexOf('po no');
-  const colCtn = headers.indexOf('ctn no');
-  const colDesc = headers.indexOf('description');
-  const colPart = headers.indexOf('part no');
-  const colSize = headers.indexOf('size');
-  const colQty = headers.indexOf('qty');
-  const colGtin = headers.indexOf('gtin no');
-  const colInv = headers.indexOf('invoice');
+  let colPo = -1;
+  let colCtn = -1;
+  let colDesc = -1;
+  let colPart = -1;
+  let colSize = -1;
+  let colQty = -1;
+  let colGtin = -1;
+  let colInv = -1;
 
-  for (let r = 1; r < rawRows.length; r++) {
+  headers.forEach((h, idx) => {
+    if (h === 'po no' || h === 'order no' || h === 'po' || h === 'order') colPo = idx;
+    else if (h === 'ctn no' || h === 'carton no' || h === 'ctn' || h === 'carton') colCtn = idx;
+    else if (h === 'description' || h === 'desc' || h === 'part description') colDesc = idx;
+    else if (h === 'part no' || h === 'part' || h === 'sku') colPart = idx;
+    else if (h === 'size') colSize = idx;
+    else if (h === 'qty' || h === 'quantity') colQty = idx;
+    else if (h === 'gtin no' || h === 'gtin' || h === 'barcode' || h === 'sales gtin no') colGtin = idx;
+    else if (h === 'invoice' || h === 'invoice no') colInv = idx;
+  });
+
+  if (colPo === -1) colPo = 0;
+  if (colCtn === -1) colCtn = 1;
+  if (colDesc === -1) colDesc = 2;
+  if (colPart === -1) colPart = 3;
+  if (colSize === -1) colSize = 4;
+  if (colQty === -1) colQty = 5;
+  if (colGtin === -1) colGtin = 6;
+  if (colInv === -1) colInv = 7;
+
+  for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
     const row = rawRows[r];
     if (!row || row.length === 0) continue;
 
@@ -672,19 +706,28 @@ function parseAlreadyAdvPl(rawRows: any[][], invoiceNo: string): PlLineItem[] {
     const desc = cleanText(row[colDesc]);
     const inv = cleanText(row[colInv]) || invoiceNo;
 
+    // Extract style from desc if available, e.g. "PPK92501(PPK92501_)"
+    let style = part;
+    const styleMatch = desc.match(/\b([A-Z0-9]{5,12})\(/);
+    if (styleMatch && styleMatch[1]) style = styleMatch[1];
+
+    let color = '';
+    const colorMatch = desc.match(/\)\s+([A-Za-z0-9_\s]+)\s+[A-Za-z0-9]+$/);
+    if (colorMatch && colorMatch[1]) color = colorMatch[1].trim();
+
     items.push({
       poNo: po,
       ctnNo: ctn,
       ctnFrom: ctn,
       ctnTo: ctn,
       ctnCount: 1,
-      style: part,
-      color: '',
+      style,
+      color,
       size,
-      qty,
+      qty: qty > 0 ? qty : 1, // Quantity is the piece count, NEVER the GTIN!
       partNo: part,
       description: desc,
-      gtin,
+      gtin, // GTIN is the barcode number!
       invoiceNo: inv,
       supplierHu: '',
       huId: '',
@@ -704,7 +747,7 @@ function parseBulkPlGrid(
   let headerRowIdx = -1;
   for (let r = 0; r < Math.min(rawRows.length, 30); r++) {
     const colA = cleanText(rawRows[r][0]).toLowerCase();
-    if (colA === 'from') {
+    if (colA === 'from' || colA === 'ctn from' || colA === 'carton from') {
       headerRowIdx = r;
       break;
     }
@@ -720,7 +763,18 @@ function parseBulkPlGrid(
   // Identify Size Columns (Columns F through AF, index 5 to 31)
   for (let c = 5; c < headerRow.length; c++) {
     const hVal = cleanText(headerRow[c]);
-    if (hVal && hVal.toUpperCase() !== 'TOTAL' && hVal.toUpperCase() !== 'QTY') {
+    const hUpper = hVal.toUpperCase();
+    if (
+      hVal &&
+      hUpper !== 'TOTAL' &&
+      hUpper !== 'QTY' &&
+      hUpper !== 'GTIN' &&
+      hUpper !== 'GTIN NO' &&
+      !hUpper.includes('WEIGHT') &&
+      !hUpper.includes('GROSS') &&
+      !hUpper.includes('NETT') &&
+      !hUpper.includes('INVOICE')
+    ) {
       sizeHeaders.push({ col: c, size: hVal });
     }
   }
