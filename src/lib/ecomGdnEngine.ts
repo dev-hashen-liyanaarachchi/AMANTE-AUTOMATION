@@ -195,10 +195,13 @@ export function parseOutboundOrdersInput(
     lines.forEach((line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
-      // Split by tab, comma, semicolon, or space
-      const parts = trimmed.split(/[\t,;]+/).map((p) => p.trim());
+      // Split by tab, comma, semicolon, or whitespace
+      let parts = trimmed.split(/[\t,;]+/);
+      if (parts.length === 1 && (trimmed.includes(' ') || trimmed.includes('\t'))) {
+        parts = trimmed.split(/\s+/);
+      }
       const oNo = stripAmantePrefix(cleanString(parts[0]));
-      const tNo = cleanString(parts[1] || '');
+      const tNo = cleanString(parts.slice(1).join(' ') || '');
       if (oNo && !seen.has(oNo.toUpperCase())) {
         seen.add(oNo.toUpperCase());
         result.push({ orderNo: oNo, trackingNo: tNo });
@@ -273,24 +276,68 @@ export function executeImportAndReconcile(
   });
 
   // 2. Discover Column Indices for Sales Order
-  // VBA: Col B (1) = Order No, Col L (11) = Invoice Code, Col AO (40) = rawSku, Col CQ (94) = Package Code
+  // Priority: Col B (1) = Display Order Code, Col L (11) = Invoice Code, Col AO (40) = Item SKU Code, Col CQ (94) = Shipping Package Code
   const salesHeaders = salesOrderRows[0].map((h) => cleanString(h).toLowerCase());
-  let salesOrderCol = 1; // Default Col B
-  let salesInvoiceCol = 11; // Default Col L
-  let salesSkuCol = 40; // Default Col AO
-  let salesPackageCol = 94; // Default Col CQ
+  let salesOrderCol = -1;
+  let salesInvoiceCol = -1;
+  let salesSkuCol = -1;
+  let salesPackageCol = -1;
 
+  // Pass 1: Exact matches
   salesHeaders.forEach((h, idx) => {
-    if (h === 'order number' || h === 'order no' || h === 'sale order code' || h === 'sales order no') {
+    if (h === 'display order code' || h === 'display order number' || h === 'display order no') {
       salesOrderCol = idx;
     } else if (h === 'invoice code' || h === 'invoice number' || h === 'invoice no') {
       salesInvoiceCol = idx;
-    } else if (h === 'sku' || h === 'item sku' || h === 'item code' || h === 'sales part no') {
+    } else if (h === 'item sku code' || h === 'item sku') {
       salesSkuCol = idx;
     } else if (h === 'shipping package code' || h === 'package code' || h === 'package no') {
       salesPackageCol = idx;
     }
   });
+
+  // Pass 2: Fallback matches
+  if (salesOrderCol === -1) {
+    salesHeaders.forEach((h, idx) => {
+      if (h === 'order number' || h === 'order no' || h.includes('display order')) {
+        salesOrderCol = idx;
+      }
+    });
+  }
+  if (salesOrderCol === -1) {
+    salesHeaders.forEach((h, idx) => {
+      if (h === 'sale order code' || h === 'sales order no') {
+        salesOrderCol = idx;
+      }
+    });
+  }
+  if (salesSkuCol === -1) {
+    salesHeaders.forEach((h, idx) => {
+      if (h === 'sku' || (h.includes('sku') && !h.includes('require') && !h.includes('bundle') && !h.includes('name')) || h === 'sales part no') {
+        salesSkuCol = idx;
+      }
+    });
+  }
+  if (salesInvoiceCol === -1) {
+    salesHeaders.forEach((h, idx) => {
+      if (h.includes('invoice code') || h.includes('invoice')) {
+        salesInvoiceCol = idx;
+      }
+    });
+  }
+  if (salesPackageCol === -1) {
+    salesHeaders.forEach((h, idx) => {
+      if (h.includes('shipping package') || h.includes('package code')) {
+        salesPackageCol = idx;
+      }
+    });
+  }
+
+  // Positional fallback defaults matching standard Uniware templates
+  if (salesOrderCol === -1) salesOrderCol = 1; // Col B: Display Order Code
+  if (salesInvoiceCol === -1) salesInvoiceCol = 11; // Col L: Invoice Code
+  if (salesSkuCol === -1) salesSkuCol = 40; // Col AO: Item SKU Code (or 38 in older CSV)
+  if (salesPackageCol === -1) salesPackageCol = 94; // Col CQ: Shipping Package Code
 
   // 3. Clean Sales Order Sheet: Keep matching outbound rows & add "Qty" = 1 column
   const cleanedSalesRows: any[][] = [];
@@ -314,8 +361,8 @@ export function executeImportAndReconcile(
     const cleanOrder = stripAmantePrefix(rawOrder);
     const upperOrder = cleanOrder.toUpperCase();
 
-    // Check if order exists in Outbound Orders
-    if (dictOutbound.has(upperOrder)) {
+    // Check if order exists in Outbound Orders (or if no filter, match all)
+    if (dictOutbound.size === 0 || dictOutbound.has(upperOrder)) {
       matchedSalesOrderNos.add(upperOrder);
       matchedSalesUnits++;
 
@@ -331,11 +378,14 @@ export function executeImportAndReconcile(
       }
 
       // Extract clean SKU
-      const rawSku = cleanString(row[salesSkuCol]);
+      let rawSku = cleanString(row[salesSkuCol]);
+      if (!rawSku && salesOrderRows[0].length > 38) {
+        rawSku = cleanString(row[38]) || cleanString(row[40]);
+      }
       const cleanSku = extractCleanSku(rawSku);
 
-      if (cleanOrder && cleanSku) {
-        const key = `${cleanOrder}|${cleanSku}`;
+      if (cleanOrder) {
+        const key = cleanSku ? `${cleanOrder}|${cleanSku}` : cleanOrder;
         const existing = salesAggMap.get(key);
         if (existing) {
           existing.sQty += 1;
@@ -347,28 +397,58 @@ export function executeImportAndReconcile(
   }
 
   // 4. Discover Column Indices for Load Sheet
-  // Updated per user request: Load Qty column is now Col R (index 17) instead of Col L (index 11)
+  // In new 29-col report: Loaded Qty is Col R (idx 17), Color/SKU is Col S (idx 18)
+  // In old 23-col report: Loaded Qty is Col L (idx 11), Color/SKU is Col M (idx 12)
   const loadHeaders = loadRows[0].map((h) => cleanString(h).toLowerCase());
-  let loadPickIdCol = 3; // Default Col D
-  let loadOrderCol = 5; // Default Col F
-  let loadQtyCol = 17; // Default Col R (0-based index 17)
-  let loadSkuCol = 12; // Default Col M
+  let loadPickIdCol = -1;
+  let loadOrderCol = -1;
+  let loadSkuCol = -1;
+  let loadQtyCol = -1;
 
+  // Pass 1: Exact matches
   loadHeaders.forEach((h, idx) => {
     if (h.includes('pick') || h === 'load id' || h === 'pick id') {
       loadPickIdCol = idx;
-    } else if (h === 'order no' || h === 'customer po' || h === 'order number' || h === 'po no') {
+    } else if (h === 'order number' || h === 'order no' || h === 'customer po' || h === 'cust po number') {
       loadOrderCol = idx;
-    } else if (h === 'sku' || h === 'item sku' || h === 'clean sku' || h === 'part no') {
+    } else if (h === 'color' || h === 'item sku code' || h === 'clean sku' || h === 'sku') {
       loadSkuCol = idx;
-    } else if (idx === 17 || h === 'loaded qty' || h === 'load qty' || (idx >= 17 && h.includes('qty'))) {
+    } else if (h === 'loaded qty' || h === 'load qty' || (h.includes('loaded') && h.includes('qty'))) {
       loadQtyCol = idx;
     }
   });
 
-  // Fallback if table has fewer than 18 columns (e.g., older report format)
-  if (loadRows[0].length <= 17 && loadQtyCol === 17) {
-    loadQtyCol = Math.min(11, loadRows[0].length - 1);
+  // Pass 2: Fallbacks
+  if (loadSkuCol === -1) {
+    loadHeaders.forEach((h, idx) => {
+      if (h.includes('color') || h.includes('sku') || h.includes('part no')) {
+        loadSkuCol = idx;
+      }
+    });
+  }
+  if (loadQtyCol === -1) {
+    loadHeaders.forEach((h, idx) => {
+      if (h === 'planned qty' || h.includes('qty')) {
+        loadQtyCol = idx;
+      }
+    });
+  }
+  if (loadOrderCol === -1) {
+    loadHeaders.forEach((h, idx) => {
+      if (h.includes('order') || h.includes('po')) {
+        loadOrderCol = idx;
+      }
+    });
+  }
+
+  // Positional fallback defaults based on Load report variations
+  if (loadPickIdCol === -1) loadPickIdCol = 3; // Col D: Load Id
+  if (loadOrderCol === -1) loadOrderCol = 5;   // Col F: Order Number
+  if (loadQtyCol === -1) {
+    loadQtyCol = loadRows[0].length >= 18 ? 17 : (loadRows[0].length > 11 ? 11 : 10);
+  }
+  if (loadSkuCol === -1) {
+    loadSkuCol = loadRows[0].length >= 19 ? 18 : 12;
   }
 
   // 5. Clean Load Sheet: Keep matching outbound rows (strips "AMANTE-")
@@ -389,19 +469,22 @@ export function executeImportAndReconcile(
     const cleanOrder = stripAmantePrefix(rawOrder);
     const upperOrder = cleanOrder.toUpperCase();
 
-    if (dictOutbound.has(upperOrder)) {
+    if (dictOutbound.size === 0 || dictOutbound.has(upperOrder)) {
       cleanedLoadRows.push(row);
 
       if (!dictLoadId[cleanOrder]) {
         dictLoadId[cleanOrder] = cleanString(row[loadPickIdCol]);
       }
 
-      const cleanSku = cleanString(row[loadSkuCol]);
+      let cleanSku = cleanString(row[loadSkuCol]);
+      if (!cleanSku && loadRows[0].length > 7) {
+        cleanSku = extractCleanSku(cleanString(row[7]));
+      }
       const lQty = cleanNumber(row[loadQtyCol]);
       dispatchedUnits += lQty;
 
-      if (cleanOrder && cleanSku) {
-        const key = `${cleanOrder}|${cleanSku}`;
+      if (cleanOrder) {
+        const key = cleanSku ? `${cleanOrder}|${cleanSku}` : cleanOrder;
         const existing = loadAggMap.get(key);
         if (existing) {
           existing.lQty += lQty;
