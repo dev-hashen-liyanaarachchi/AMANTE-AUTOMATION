@@ -1,0 +1,1170 @@
+/**
+ * ============================================================================
+ * MODULE: AMANTE ASN & Inbound Middleware Automation Engine
+ * PURPOSE: Consolidates Customer Packing List (Bulk or ADV), matches Master SKU,
+ *          generates sequential Cartons & HU IDs, builds Middleware Upload files
+ *          (ASN Details, Inbound Orders, Item Master with 63/67 cols), and exports
+ *          standardized PL and Mail Share reports.
+ * ============================================================================
+ */
+
+import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
+
+// ----------------------------------------------------------------------------
+// Interfaces & Types
+// ----------------------------------------------------------------------------
+
+export interface AsnConfig {
+  invoiceNumber: string;
+  startingCtnNumber: number;
+  huIdPrefix: string; // e.g. "AMNT12032026"
+  clientCode: string; // "AMANTE"
+  whId: string; // "NUGE"
+  inventoryType: string; // "FG"
+  classId: string; // "NGCLAMANTE"
+}
+
+export interface PlLineItem {
+  poNo: string;
+  ctnNo: number;
+  ctnFrom: number;
+  ctnTo: number;
+  ctnCount: number;
+  style: string;
+  color: string;
+  size: string;
+  qty: number;
+  partNo: string;
+  description: string;
+  gtin: string;
+  invoiceNo: string;
+  supplierHu: string;
+  huId: string;
+  cbmFactor: number;
+}
+
+export interface AsnProcessResult {
+  advPlRows: PlLineItem[];
+  asnMasterRows: any[][];
+  asnDetailRows: any[][];
+  poMasterRows: any[][];
+  poDetailRows: any[][];
+  skuMasterRows: any[][];
+  skuUomRows: any[][];
+  kpis: {
+    totalPieces: number;
+    totalCartons: number;
+    totalCbm: number;
+    uniqueStyles: number;
+    uniqueSkus: number;
+    newItemMasterCount: number;
+  };
+  invoiceNumber: string;
+  timestamp: string;
+}
+
+export interface RawItemRecord {
+  warehouseId: string;
+  clientCode: string;
+  rawItemNumber: string;
+  cleanGtin: string;
+  inventoryType: string;
+  description: string;
+  uom: string;
+  classId: string;
+}
+
+// ----------------------------------------------------------------------------
+// Header Definitions (Exact match to Middleware System templates)
+// ----------------------------------------------------------------------------
+
+export const ASN_MASTER_HEADERS = [
+  'HOST_SUP_PK_LST_MASTER_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'WH_ID',
+  'CLIENT_CODE',
+  'SPL_NUMBER',
+  'DISPLAY_SPL_NUMBER',
+  'VENDOR_CODE',
+  'STATUS',
+  'CARRIER_SCAC',
+  'DELIVERY_DATE',
+  'SHIP_FROM_NAME',
+  'SHIP_FROM_PHONE',
+  'SHIP_FROM_ADDR1',
+  'SHIP_FROM_ADDR2',
+  'SHIP_FROM_CITY',
+  'SHIP_FROM_STATE',
+  'SHIP_FROM_POSTAL_CODE',
+  'SHIP_FROM_COUNTRY_CODE',
+  'SHIP_FROM_ATTENTION',
+];
+
+export const ASN_DETAIL_HEADERS = [
+  'HOST_ASN_DETAIL_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'WH_ID',
+  'CLIENT_CODE',
+  'ASN_NUMBER',
+  'DISPLAY_ASN_NUMBER',
+  'ASN_LINE_NUMBER',
+  'ITEM_NUMBER',
+  'DISPLAY_ITEM_NUMBER',
+  'SCHEDULE_NUMBER',
+  'HU_ID',
+  'SUPPLIER_HU',
+  'LOT_NUMBER',
+  'QUANTITY',
+  'PO_LINE_NUMBER',
+  'PO_NUMBER',
+  'DISPLY_PO_NUMBER',
+  'GEN_ATTRIBUTE_VALUE1',
+  'GEN_ATTRIBUTE_VALUE2',
+  'GEN_ATTRIBUTE_VALUE3',
+  'GEN_ATTRIBUTE_VALUE4',
+  'GEN_ATTRIBUTE_VALUE5',
+  'GEN_ATTRIBUTE_VALUE6',
+  'GEN_ATTRIBUTE_VALUE7',
+  'GEN_ATTRIBUTE_VALUE8',
+  'GEN_ATTRIBUTE_VALUE9',
+  'GEN_ATTRIBUTE_VALUE10',
+  'GEN_ATTRIBUTE_VALUE11',
+  'TYPE_QC',
+  'UOM',
+  'S_UOM',
+  'S_QTY',
+  'PACKAGE_TYPE',
+  'GROSS_WEIGHT',
+  'NET_WEIGHT',
+  'SUPPLIER_DESC',
+];
+
+export const PO_MASTER_HEADERS = [
+  'HOST_PO_MASTER_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'WH_ID',
+  'CLIENT_CODE',
+  'PO_NUMBER',
+  'DISPLAY_PO_NUMBER',
+  'PO_TYPE',
+  'VENDOR_CODE',
+  'STATUS',
+  'TEMP_LINK_ID',
+  'RESIDENTIAL_FLAG',
+  'SHIP_FROM_NAME',
+  'SHIP_FROM_ADDR1',
+  'SHIP_FROM_ADDR2',
+  'SHIP_FROM_CITY',
+  'SHIP_FROM_STATE',
+  'SHIP_FROM_POSTAL_CODE',
+  'SHIP_FROM_COUNTRY_CODE',
+  'SHIP_FROM_ATTENTION',
+  'SHIP_FROM_PHONE',
+  'SHIP_FROM_FAX',
+  'CARRIER_SCAC',
+  'CARRIER_MODE',
+  'SERVICE_LEVEL',
+  'FREIGHT_TERMS',
+];
+
+export const PO_DETAILS_HEADERS = [
+  'HOST_PO_DETAIL_ID',
+  'HOST_PO_MASTER_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'WH_ID',
+  'CLIENT_CODE',
+  'PO_NUMBER',
+  'DISPLY_PO_NUMBER',
+  'LINE_NUMBER',
+  'ITEM_NUMBER',
+  'DISPLAY_ITEM_NUMBER',
+  'SCHEDULE_NUMBER',
+  'QUANTITY',
+  'VENDOR_ITEM_NUMBER',
+  'DELIVERY_DATE',
+  'ORIGINATOR',
+  'ORDER_UOM',
+  'SPECIAL_PROCESSING',
+  'SPECIAL_PROC_LOCATION_ID',
+  'DISTRO_PROCESS',
+  'CARRIER_ID',
+  'TEMP_LINK_ID',
+  'VAS_PROFILE_CODE',
+  'GEN_ATTRIBUTE_VALUE1',
+  'GEN_ATTRIBUTE_VALUE2',
+  'GEN_ATTRIBUTE_VALUE3',
+  'GEN_ATTRIBUTE_VALUE4',
+  'GEN_ATTRIBUTE_VALUE5',
+  'GEN_ATTRIBUTE_VALUE6',
+  'GEN_ATTRIBUTE_VALUE7',
+  'GEN_ATTRIBUTE_VALUE8',
+  'GEN_ATTRIBUTE_VALUE9',
+  'GEN_ATTRIBUTE_VALUE10',
+  'GEN_ATTRIBUTE_VALUE11',
+  'EARLIEST_SHIP_DATE',
+  'LATEST_SHIP_DATE',
+  'EARLIEST_DELIVERY_DATE',
+  'LATEST_DELIVERY_DATE',
+];
+
+export const SKU_MASTER_HEADERS = [
+  'HOST_ITEM_MASTER_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'WH_ID',
+  'CLIENT_CODE',
+  'ITEM_NUMBER',
+  'DISPLAY_ITEM_NUMBER',
+  'DESCRIPTION',
+  'UOM',
+  'INVENTORY_TYPE',
+  'SHELF_LIFE',
+  'ALT_ITEM_NUMBER',
+  'STD_HAND_QTY',
+  'INSPECTION_CODE',
+  'SERIALIZED',
+  'LOT_CONTROL',
+  'REORDER_POINT',
+  'REORDER_QTY',
+  'CYCLE_COUNT_CLASS',
+  'CLASS_ID',
+  'PICK_LOCATION',
+  'STACKING_SEQ',
+  'VER_FLAG',
+  'UPC',
+  'UNIT_WEIGHT',
+  'UNIT_VOLUME',
+  'TARE_WEIGHT',
+  'HAZ_MATERIAL',
+  'PICK_PUT_ID',
+  'SUGGESTED_DISPOSITION',
+  'COMPATIBILITY_NAME',
+  'LO',
+  'FREIGHT_CLASS_CODE',
+  'TEMP_LINK_ID',
+  'GEN_ATTRIBUTE_CONTROL1',
+  'GEN_ATTRIBUTE_CONTROL2',
+  'GEN_ATTRIBUTE_CONTROL3',
+  'GEN_ATTRIBUTE_CONTROL4',
+  'GEN_ATTRIBUTE_CONTROL5',
+  'GEN_ATTRIBUTE_CONTROL6',
+  'GEN_ATTRIBUTE_CONTROL7',
+  'GEN_ATTRIBUTE_CONTROL8',
+  'GEN_ATTRIBUTE_CONTROL9',
+  'GEN_ATTRIBUTE_CONTROL10',
+  'GEN_ATTRIBUTE_CONTROL11',
+  'AUTO_GEN_SERIAL',
+  'CREATED_BY',
+  'CREATED_DATE',
+  'UPDATED_BY',
+  'UPDATED_DATE',
+  'USER_VCH1',
+  'USER_VCH2',
+  'USER_VCH3',
+  'USER_VCH4',
+  'USER_VCH5',
+  'USER_VCH6',
+  'USER_NUM1',
+  'USER_NUM2',
+  'USER_NUM3',
+  'USER_NUM4',
+  'PACKAGE_TYPE',
+  'EXPIRATION_DATE_CONTROL',
+];
+
+export const SKU_UOM_HEADERS = [
+  'HOST_ITEM_UOM_ID',
+  'HOST_ITEM_MASTER_ID',
+  'HOST_GROUP_ID',
+  'RECORD_CREATE_DATE',
+  'PROCESSING_CODE',
+  'ITEM_NUMBER',
+  'DISPLAY_ITEM_NUMBER',
+  'WH_ID',
+  'CLIENT_CODE',
+  'UOM',
+  'CONVERSION_FACTOR',
+  'PACKAGE_WEIGHT',
+  'UNITS_PER_LAYER',
+  'LAYERS_PER_UOM',
+  'UOM_WEIGHT',
+  'PICKABLE',
+  'BOX_TYPE',
+  'LENGTH',
+  'WIDTH',
+  'HEIGHT',
+  'NO_OVERHANG_ON_TOP',
+  'STACK_CODE',
+  'BATCH',
+  'USE_ORIENTATION_DATA',
+  'TURNABLE',
+  'ON_BOTTOM_OK',
+  'ON_SIDE_OK',
+  'ON_END_OK',
+  'BOTTOM_ONLY',
+  'TOP_ONLY',
+  'MAX_IN_LAYER',
+  'MAX_SUPPORT_WEIGHT',
+  'STACK_INDEX',
+  'CONTAINER_VALUE',
+  'LOAD_SEPARATELY',
+  'NESTING_HEIGHT_INCREASE',
+  'NESTED_VOLUME',
+  'UNIT_VOLUME',
+  'PATTERN',
+  'PRIORITY',
+  'STATUS',
+  'UOM_PROMPT',
+  'DEFAULT_RECEIPT_UOM',
+  'DEFAULT_PICK_UOM',
+  'CLASS_ID',
+  'PICK_PUT_ID',
+  'CONVEYABLE',
+  'STD_HAND_QTY',
+  'MIN_HAND_QTY',
+  'MAX_HAND_QTY',
+  'DEFAULT_PICK_AREA',
+  'GTIN',
+  'SHIPPABLE_UOM',
+  'CREATED_BY',
+  'CREATED_DATE',
+  'UPDATED_BY',
+  'UPDATED_DATE',
+  'USER_VCH1',
+  'USER_VCH2',
+  'USER_VCH3',
+  'USER_VCH4',
+  'USER_VCH5',
+  'USER_VCH6',
+  'USER_NUM1',
+  'USER_NUM2',
+  'USER_NUM3',
+  'USER_NUM4',
+];
+
+export const ADV_PL_HEADERS = [
+  'PO No',
+  'Ctn No',
+  'Description',
+  'Part No',
+  'Size',
+  'Qty',
+  'GTIN NO',
+  'INVOICE',
+];
+
+// ----------------------------------------------------------------------------
+// Helper Utilities
+// ----------------------------------------------------------------------------
+
+export function cleanText(val: any): string {
+  if (val === undefined || val === null) return '';
+  return String(val).trim();
+}
+
+export function cleanNumeric(val: any): number {
+  if (val === undefined || val === null || val === '') return 0;
+  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  const cleaned = String(val).replace(/,/g, '').trim();
+  const n = parseFloat(cleaned);
+  return isNaN(n) ? 0 : n;
+}
+
+/**
+ * Remove "AMANTE-" prefix if present and handle scientific notation
+ */
+export function cleanGtinString(val: any): string {
+  let s = cleanText(val);
+  if (s.toUpperCase().startsWith('AMANTE-')) {
+    s = s.substring(7).trim();
+  }
+  // Check for scientific notation like 8.903129461627E12
+  if (s.includes('e') || s.includes('E')) {
+    const num = Number(s);
+    if (!isNaN(num) && num > 0) {
+      // BigInt or fixed string to avoid precision loss
+      try {
+        s = BigInt(Math.round(num)).toString();
+      } catch {
+        s = num.toFixed(0);
+      }
+    }
+  }
+  // Strip trailing .0
+  if (s.endsWith('.0')) {
+    s = s.substring(0, s.length - 2);
+  }
+  return s.trim();
+}
+
+/**
+ * Suffix generator matching VBA GetSuffix: 0->A, 1->B, 25->Z, 26->AA, etc.
+ */
+export function getLetterSuffix(idx: number): string {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let result = '';
+  let n = idx + 1; // 1-based
+  while (n > 0) {
+    result = letters[(n - 1) % 26] + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
+}
+
+/**
+ * Weight factor lookup based on piece count in carton (from VBA HUID_08A)
+ */
+export function getWeightFactor(itemCountInCtn: number): number {
+  switch (itemCountInCtn) {
+    case 1:
+      return 0.033;
+    case 2:
+      return 0.015;
+    case 3:
+      return 0.011;
+    case 4:
+      return 0.008;
+    case 5:
+      return 0.006;
+    case 6:
+      return 0.005;
+    case 7:
+    case 8:
+    case 9:
+      return 0.004;
+    case 10:
+    case 11:
+      return 0.003;
+    default:
+      return itemCountInCtn >= 12 ? 0.003 : 0.002;
+  }
+}
+
+export function formatTimestamp(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${y}${m}${day}_${hh}${mm}${ss}`;
+}
+
+export function getDefaultHuIdPrefix(d: Date = new Date()): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `AMNT${dd}${mm}${yyyy}`;
+}
+
+// ----------------------------------------------------------------------------
+// File Parsing Functions
+// ----------------------------------------------------------------------------
+
+export async function parseExcelTo2D(file: File): Promise<any[][]> {
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array', cellDates: true, raw: false });
+  const firstSheetName = wb.SheetNames[0];
+  if (!firstSheetName) return [];
+  const ws = wb.Sheets[firstSheetName];
+  return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) as any[][];
+}
+
+/**
+ * Parse Items.xlsx (as shown in user image)
+ * Col A: Warehouse ID, Col B: Client Code, Col C: Item Number (AMANTE-gtin),
+ * Col D: Inventory Type, Col E: Description, Col F: UOM, Col H: Class ID
+ */
+export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
+  const records: RawItemRecord[] = [];
+  if (!rawRows || rawRows.length < 2) return records;
+
+  let colWh = 0;
+  let colClient = 1;
+  let colItem = 2;
+  let colInvType = 3;
+  let colDesc = 4;
+  let colUom = 5;
+  let colClass = 7;
+
+  // Header discovery
+  const headers = rawRows[0].map((h) => cleanText(h).toLowerCase());
+  headers.forEach((h, idx) => {
+    if (h.includes('warehouse') || h === 'wh_id') colWh = idx;
+    else if (h.includes('client') || h === 'client_code') colClient = idx;
+    else if (h.includes('item number') || h === 'item' || h === 'item_number') colItem = idx;
+    else if (h.includes('inventory type') || h === 'inventory_type') colInvType = idx;
+    else if (h.includes('description') || h === 'desc') colDesc = idx;
+    else if (h === 'uom') colUom = idx;
+    else if (h.includes('class') || h === 'class_id') colClass = idx;
+  });
+
+  for (let r = 1; r < rawRows.length; r++) {
+    const row = rawRows[r];
+    if (!row) continue;
+    const rawItem = cleanText(row[colItem]);
+    if (!rawItem) continue;
+
+    const cleanGtin = cleanGtinString(rawItem);
+    records.push({
+      warehouseId: cleanText(row[colWh]) || 'NUGE',
+      clientCode: cleanText(row[colClient]) || 'AMANTE',
+      rawItemNumber: rawItem,
+      cleanGtin,
+      inventoryType: cleanText(row[colInvType]) || 'FG',
+      description: cleanText(row[colDesc]),
+      uom: cleanText(row[colUom]) || 'PCS',
+      classId: cleanText(row[colClass]) || 'NGCLAMANTE',
+    });
+  }
+
+  return records;
+}
+
+// ----------------------------------------------------------------------------
+// Core Packing List Unpivoting & Standardization
+// ----------------------------------------------------------------------------
+
+/**
+ * Standardize customer packing list:
+ * Supports Bulk format (size matrix across columns F to AF) OR ADV format.
+ */
+export function standardizeCustomerPl(
+  rawPlRows: any[][],
+  skuLookupMap: Map<string, { partNo: string; gtin: string; description: string }>,
+  detectedInvoice: string = 'EMRTN31226'
+): PlLineItem[] {
+  if (!rawPlRows || rawPlRows.length === 0) return [];
+
+  // Check if this is already an ADV format (Headers: PO No, Ctn No, Description, Part No, Size, Qty, GTIN NO, INVOICE)
+  const firstRow = rawPlRows[0].map((c) => cleanText(c).toLowerCase());
+  const isAdvFormat =
+    firstRow.includes('po no') &&
+    firstRow.includes('ctn no') &&
+    firstRow.includes('gtin no');
+
+  if (isAdvFormat) {
+    return parseAlreadyAdvPl(rawPlRows, detectedInvoice);
+  }
+
+  // Otherwise, process as Bulk Format with Size Grid (VBA ADVBULK1 -> ADVBULK10)
+  return parseBulkPlGrid(rawPlRows, skuLookupMap, detectedInvoice);
+}
+
+function parseAlreadyAdvPl(rawRows: any[][], invoiceNo: string): PlLineItem[] {
+  const items: PlLineItem[] = [];
+  const headers = rawRows[0].map((h) => cleanText(h).toLowerCase());
+
+  const colPo = headers.indexOf('po no');
+  const colCtn = headers.indexOf('ctn no');
+  const colDesc = headers.indexOf('description');
+  const colPart = headers.indexOf('part no');
+  const colSize = headers.indexOf('size');
+  const colQty = headers.indexOf('qty');
+  const colGtin = headers.indexOf('gtin no');
+  const colInv = headers.indexOf('invoice');
+
+  for (let r = 1; r < rawRows.length; r++) {
+    const row = rawRows[r];
+    if (!row || row.length === 0) continue;
+
+    const gtin = cleanGtinString(row[colGtin]);
+    const qty = cleanNumeric(row[colQty]);
+    if (!gtin && qty <= 0) continue;
+
+    const po = cleanText(row[colPo]) || invoiceNo;
+    const ctn = cleanNumeric(row[colCtn]) || 1;
+    const part = cleanText(row[colPart]);
+    const size = cleanText(row[colSize]);
+    const desc = cleanText(row[colDesc]);
+    const inv = cleanText(row[colInv]) || invoiceNo;
+
+    items.push({
+      poNo: po,
+      ctnNo: ctn,
+      ctnFrom: ctn,
+      ctnTo: ctn,
+      ctnCount: 1,
+      style: part,
+      color: '',
+      size,
+      qty,
+      partNo: part,
+      description: desc,
+      gtin,
+      invoiceNo: inv,
+      supplierHu: '',
+      huId: '',
+      cbmFactor: 0.003,
+    });
+  }
+
+  return items;
+}
+
+function parseBulkPlGrid(
+  rawRows: any[][],
+  skuLookupMap: Map<string, { partNo: string; gtin: string; description: string }>,
+  invoiceNo: string
+): PlLineItem[] {
+  // Step 1: Find the "From" header row (VBA ADVBULK1: Set rngFrom = srcWS.Columns("A").Find(What:="From"))
+  let headerRowIdx = -1;
+  for (let r = 0; r < Math.min(rawRows.length, 30); r++) {
+    const colA = cleanText(rawRows[r][0]).toLowerCase();
+    if (colA === 'from') {
+      headerRowIdx = r;
+      break;
+    }
+  }
+
+  if (headerRowIdx === -1) {
+    headerRowIdx = 0; // Fallback
+  }
+
+  const headerRow = rawRows[headerRowIdx];
+  const sizeHeaders: { col: number; size: string }[] = [];
+
+  // Identify Size Columns (Columns F through AF, index 5 to 31)
+  for (let c = 5; c < headerRow.length; c++) {
+    const hVal = cleanText(headerRow[c]);
+    if (hVal && hVal.toUpperCase() !== 'TOTAL' && hVal.toUpperCase() !== 'QTY') {
+      sizeHeaders.push({ col: c, size: hVal });
+    }
+  }
+
+  const items: PlLineItem[] = [];
+  let currentCtnSequence = 1;
+
+  for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
+    const row = rawRows[r];
+    if (!row) continue;
+
+    // Check if row has valid carton numbers in Col A and Col B
+    const fromVal = cleanNumeric(row[0]);
+    const toVal = cleanNumeric(row[1]);
+    const ctnTotal = cleanNumeric(row[2]) || (toVal >= fromVal && fromVal > 0 ? toVal - fromVal + 1 : 1);
+
+    const style = cleanText(row[3]); // Col D
+    const color = cleanText(row[4]); // Col E
+
+    if (!style && !color && fromVal <= 0) continue;
+
+    // Unpivot all size columns where qty > 0 (VBA ADVBULK5)
+    sizeHeaders.forEach((sh) => {
+      const qVal = cleanNumeric(row[sh.col]);
+      if (qVal > 0) {
+        // Carton multiplication (VBA ADVBULK4: if ctnTotal > 1, replicate for each carton)
+        const cartonsToCreate = Math.max(1, ctnTotal);
+
+        for (let ctnIdx = 0; ctnIdx < cartonsToCreate; ctnIdx++) {
+          const assignedCtn = fromVal > 0 ? fromVal + ctnIdx : currentCtnSequence;
+
+          // Lookup SKU by Style - Color - Size (VBA ADVBULK9)
+          const key1 = `${style}-${color}-${sh.size}`.toUpperCase();
+          const key2 = `${style}_${color}_${sh.size}`.toUpperCase();
+          const lookup = skuLookupMap.get(key1) || skuLookupMap.get(key2);
+
+          const partNo = lookup?.partNo || style;
+          const gtin = lookup?.gtin || '';
+          const desc =
+            lookup?.description ||
+            `E ${style} ${color} ${sh.size}`;
+
+          items.push({
+            poNo: invoiceNo,
+            ctnNo: assignedCtn,
+            ctnFrom: fromVal,
+            ctnTo: toVal,
+            ctnCount: ctnTotal,
+            style,
+            color,
+            size: sh.size,
+            qty: qVal / (ctnTotal > 1 && qVal >= ctnTotal ? ctnTotal : 1), // Per carton qty
+            partNo,
+            description: desc,
+            gtin,
+            invoiceNo,
+            supplierHu: '',
+            huId: '',
+            cbmFactor: 0.003,
+          });
+        }
+      }
+    });
+
+    if (toVal > 0) {
+      currentCtnSequence = Math.max(currentCtnSequence, toVal + 1);
+    }
+  }
+
+  // Sort items by Carton No
+  items.sort((a, b) => a.ctnNo - b.ctnNo);
+  return items;
+}
+
+// ----------------------------------------------------------------------------
+// Core ASN & Inbound Processing Pipeline
+// ----------------------------------------------------------------------------
+
+export function executeAsnPipeline(
+  rawPlRows: any[][],
+  rawSkuRows: string[][],
+  rawItemsReportRows?: any[][] | RawItemRecord[],
+  config?: Partial<AsnConfig>
+): AsnProcessResult {
+  const invoiceNo = cleanText(config?.invoiceNumber) || 'EMRTN31226';
+  const startCtn = config?.startingCtnNumber || 1;
+  const huPrefix = config?.huIdPrefix || getDefaultHuIdPrefix();
+  const clientCode = config?.clientCode || 'AMANTE';
+  const whId = config?.whId || 'NUGE';
+
+  // 1. Build SKU Lookup Map (Style - Color - Size -> PartNo, GTIN, Desc)
+  const skuLookupMap = new Map<string, { partNo: string; gtin: string; description: string }>();
+  if (rawSkuRows && rawSkuRows.length > 1) {
+    const headers = rawSkuRows[0].map((h) => cleanText(h).toLowerCase());
+    const colPart = headers.indexOf('sales part no') !== -1 ? headers.indexOf('sales part no') : 0;
+    const colDesc = headers.indexOf('description') !== -1 ? headers.indexOf('description') : 1;
+    const colGtin = headers.indexOf('sales gtin no') !== -1 ? headers.indexOf('sales gtin no') : 2;
+    const colStyle = headers.indexOf('global style code') !== -1 ? headers.indexOf('global style code') : 10;
+    const colColor = headers.indexOf('color description') !== -1 ? headers.indexOf('color description') : 13;
+    const colSize = headers.indexOf('fgm size') !== -1 ? headers.indexOf('fgm size') : 14;
+    const colKey = headers.indexOf('item key') !== -1 ? headers.indexOf('item key') : 21;
+
+    for (let r = 1; r < rawSkuRows.length; r++) {
+      const row = rawSkuRows[r];
+      if (!row) continue;
+      const partNo = cleanText(row[colPart]);
+      const desc = cleanText(row[colDesc]);
+      const gtin = cleanGtinString(row[colGtin]);
+      const style = cleanText(row[colStyle]);
+      const color = cleanText(row[colColor]);
+      const size = cleanText(row[colSize]);
+      const itemKey = cleanText(row[colKey]);
+
+      const entry = { partNo, gtin, description: desc };
+      if (itemKey) skuLookupMap.set(itemKey.toUpperCase(), entry);
+      if (style && color && size) {
+        skuLookupMap.set(`${style}-${color}-${size}`.toUpperCase(), entry);
+        skuLookupMap.set(`${style}_${color}_${size}`.toUpperCase(), entry);
+      }
+      if (gtin) {
+        skuLookupMap.set(gtin, entry);
+      }
+    }
+  }
+
+  // 2. Parse Items Master Report if provided (with AMANTE- stripping)
+  const itemRecordsMap = new Map<string, RawItemRecord>();
+  if (Array.isArray(rawItemsReportRows) && rawItemsReportRows.length > 0) {
+    if (typeof rawItemsReportRows[0] === 'object' && !Array.isArray(rawItemsReportRows[0])) {
+      (rawItemsReportRows as RawItemRecord[]).forEach((rec) => {
+        if (rec.cleanGtin) itemRecordsMap.set(rec.cleanGtin, rec);
+      });
+    } else if (rawItemsReportRows.length > 1) {
+      const records = parseItemsMasterReport(rawItemsReportRows as any[][]);
+      records.forEach((rec) => {
+        if (rec.cleanGtin) {
+          itemRecordsMap.set(rec.cleanGtin, rec);
+        }
+      });
+    }
+  }
+
+  // 3. Standardize Packing List
+  const plItems = standardizeCustomerPl(rawPlRows, skuLookupMap, invoiceNo);
+  if (plItems.length === 0) {
+    throw new Error('No valid packing list items could be parsed. Check your PL sheet format.');
+  }
+
+  // 4. Group items by carton to compute HU IDs and weight factors
+  const ctnGroups = new Map<number, PlLineItem[]>();
+  plItems.forEach((item) => {
+    const list = ctnGroups.get(item.ctnNo) || [];
+    list.push(item);
+    ctnGroups.set(item.ctnNo, list);
+  });
+
+  // Assign sequential HU IDs and Supplier HUs (VBA HUID_01 -> HUID_11A)
+  let ctnCounter = startCtn;
+  ctnGroups.forEach((groupItems, ctnNum) => {
+    const itemCount = groupItems.reduce((acc, it) => acc + it.qty, 0);
+    const weightFactor = getWeightFactor(itemCount);
+
+    const ctnStr = String(ctnCounter).padStart(2, '0');
+    const isMultiItem = groupItems.length > 1;
+
+    groupItems.forEach((item, itemIdx) => {
+      item.cbmFactor = weightFactor;
+      const suffix = isMultiItem ? getLetterSuffix(itemIdx) : '';
+      item.huId = `${huPrefix}-${ctnStr}${suffix}`;
+      const colorShort = item.color ? item.color.replace(/\s+/g, '').substring(0, 4).toUpperCase() : 'CMB4';
+      item.supplierHu = `${invoiceNo}-${colorShort}-${ctnNum}${suffix}`;
+    });
+
+    ctnCounter++;
+  });
+
+  // 5. Build ASN Master & ASN DETAIL Rows
+  const asnMasterRows: any[][] = [ASN_MASTER_HEADERS];
+  const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
+  asnMasterRow[3] = 'NEW';
+  asnMasterRow[4] = whId;
+  asnMasterRow[5] = clientCode;
+  asnMasterRow[7] = `${clientCode}-${invoiceNo}`;
+  asnMasterRow[8] = clientCode;
+  asnMasterRow[9] = 'O';
+  asnMasterRow[11] = 46093; // Excel date serial or current date
+  asnMasterRows.push(asnMasterRow);
+
+  const asnDetailRows: any[][] = [ASN_DETAIL_HEADERS];
+  plItems.forEach((item, idx) => {
+    const lineNum = idx + 1;
+    const row = new Array(ASN_DETAIL_HEADERS.length).fill('');
+    row[3] = 'NEW';
+    row[4] = whId;
+    row[5] = clientCode;
+    row[7] = `${clientCode}-${invoiceNo}`;
+    row[8] = lineNum;
+    row[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    row[11] = 0;
+    row[12] = item.huId;
+    row[13] = item.supplierHu;
+    row[15] = item.qty;
+    row[16] = lineNum;
+    row[18] = `${clientCode}-${invoiceNo}`;
+    row[19] = item.partNo;
+    row[20] = item.size;
+    row[21] = item.style;
+    row[22] = 'NA';
+    row[23] = 'NA';
+    row[24] = item.partNo;
+    row[25] = 1;
+    row[30] = 'N';
+    row[31] = 'PCS';
+    row[32] = 'CTN';
+    row[33] = 1;
+    row[34] = item.cbmFactor;
+    asnDetailRows.push(row);
+  });
+
+  // 6. Build PO_MASTER & PO_DETAILS Rows
+  const poMasterRows: any[][] = [PO_MASTER_HEADERS];
+  const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill('');
+  poMasterRow[3] = 'NEW';
+  poMasterRow[4] = whId;
+  poMasterRow[5] = clientCode;
+  poMasterRow[7] = `${clientCode}-${invoiceNo}`;
+  poMasterRow[8] = 'Purchase Orders';
+  poMasterRow[9] = clientCode;
+  poMasterRow[10] = 'O';
+  poMasterRow[12] = 'N';
+  poMasterRows.push(poMasterRow);
+
+  const poDetailRows: any[][] = [PO_DETAILS_HEADERS];
+  plItems.forEach((item, idx) => {
+    const lineNum = idx + 1;
+    const row = new Array(PO_DETAILS_HEADERS.length).fill('');
+    row[4] = 'NEW';
+    row[5] = whId;
+    row[6] = clientCode;
+    row[8] = `${clientCode}-${invoiceNo}`;
+    row[9] = lineNum;
+    row[11] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    row[12] = 0;
+    row[13] = item.qty;
+    row[17] = 'PCS';
+    row[24] = item.partNo;
+    row[25] = item.size;
+    row[26] = item.style;
+    row[27] = 'NA';
+    row[28] = 'NA';
+    row[29] = item.partNo;
+    row[30] = 1;
+    poDetailRows.push(row);
+  });
+
+  // 7. Build SKU Master (63 cols) & SKU UOM (67 cols) - Exact match to Item Master_20260617_141919.xlsx
+  const skuMasterRows: any[][] = [SKU_MASTER_HEADERS];
+  const skuUomRows: any[][] = [SKU_UOM_HEADERS];
+
+  // Distinct GTINs from Packing List
+  const distinctGtins = new Set<string>();
+  plItems.forEach((it) => {
+    if (it.gtin) distinctGtins.add(it.gtin);
+  });
+
+  distinctGtins.forEach((gtin) => {
+    const matchedItem = itemRecordsMap.get(gtin);
+    const desc =
+      matchedItem?.description ||
+      plItems.find((it) => it.gtin === gtin)?.description ||
+      '';
+
+    // SKU Master row (63 columns)
+    const smRow = new Array(SKU_MASTER_HEADERS.length).fill('');
+    smRow[3] = 'NEW';
+    smRow[4] = matchedItem?.warehouseId || whId;
+    smRow[5] = matchedItem?.clientCode || clientCode;
+    smRow[7] = Number(gtin) || gtin;
+    smRow[8] = desc;
+    smRow[9] = matchedItem?.uom || 'PCS';
+    smRow[10] = matchedItem?.inventoryType || 'FG';
+    smRow[15] = 'N';
+    smRow[16] = 'N';
+    smRow[17] = 0;
+    smRow[18] = 0;
+    smRow[20] = matchedItem?.classId || 'NGCLAMANTE';
+    smRow[23] = 'N';
+    smRow[25] = 1;
+    smRow[29] = 'AMANTE_Default';
+    // GEN_ATTRIBUTE_CONTROL1 to 11 = "F"
+    for (let c = 35; c <= 45; c++) {
+      smRow[c] = 'F';
+    }
+    smRow[51] = 'N';
+    smRow[61] = 'UOM';
+    smRow[62] = 'N';
+    skuMasterRows.push(smRow);
+
+    // SKU UOM row (67 columns)
+    const suRow = new Array(SKU_UOM_HEADERS.length).fill('');
+    suRow[4] = 'NEW';
+    suRow[6] = Number(gtin) || gtin;
+    suRow[7] = matchedItem?.warehouseId || whId;
+    suRow[8] = matchedItem?.clientCode || clientCode;
+    suRow[9] = matchedItem?.uom || 'PCS';
+    suRow[10] = 1;
+    suRow[15] = 'Y';
+    suRow[32] = 'K';
+    suRow[38] = 'STANDARD';
+    suRow[39] = 1;
+    suRow[41] = 'PCS';
+    suRow[42] = 'PCS';
+    suRow[43] = 'PCS';
+    suRow[44] = matchedItem?.classId || 'NGCLAMANTE';
+    suRow[45] = 'AMANTE_Default';
+    suRow[46] = 'YES';
+    suRow[50] = 'PKFNG';
+    suRow[52] = 'Y';
+    skuUomRows.push(suRow);
+  });
+
+  // Calculate KPIs
+  const totalPieces = plItems.reduce((acc, it) => acc + it.qty, 0);
+  const totalCartons = ctnGroups.size;
+  const totalCbm = plItems.reduce((acc, it) => acc + (it.cbmFactor || 0.003), 0);
+  const uniqueStyles = new Set(plItems.map((it) => it.style)).size;
+
+  return {
+    advPlRows: plItems,
+    asnMasterRows,
+    asnDetailRows,
+    poMasterRows,
+    poDetailRows,
+    skuMasterRows,
+    skuUomRows,
+    kpis: {
+      totalPieces,
+      totalCartons,
+      totalCbm: parseFloat(totalCbm.toFixed(3)),
+      uniqueStyles,
+      uniqueSkus: distinctGtins.size,
+      newItemMasterCount: distinctGtins.size,
+    },
+    invoiceNumber: invoiceNo,
+    timestamp: formatTimestamp(),
+  };
+}
+
+// ----------------------------------------------------------------------------
+// ExcelJS Export Functions (Exact sheet names & column schemas)
+// ----------------------------------------------------------------------------
+
+export async function exportAsnDetailsWorkbook(result: AsnProcessResult): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'EFL 3PL AMANTE Automation Engine';
+
+  // Sheet 1: ASN Master
+  const wsMaster = wb.addWorksheet('ASN Master');
+  result.asnMasterRows.forEach((r) => wsMaster.addRow(r));
+
+  // Sheet 2: ASN DETAIL
+  const wsDetail = wb.addWorksheet('ASN DETAIL');
+  result.asnDetailRows.forEach((r) => wsDetail.addRow(r));
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportInboundOrdersWorkbook(result: AsnProcessResult): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'EFL 3PL AMANTE Automation Engine';
+
+  // Sheet 1: PO_MASTER
+  const wsMaster = wb.addWorksheet('PO_MASTER');
+  result.poMasterRows.forEach((r) => wsMaster.addRow(r));
+
+  // Sheet 2: PO_DETAILS
+  const wsDetail = wb.addWorksheet('PO_DETAILS');
+  result.poDetailRows.forEach((r) => wsDetail.addRow(r));
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportItemMasterWorkbook(result: AsnProcessResult): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'EFL 3PL AMANTE Automation Engine';
+
+  // Sheet 1: SKU Master (63 cols)
+  const wsMaster = wb.addWorksheet('SKU Master');
+  result.skuMasterRows.forEach((r) => wsMaster.addRow(r));
+
+  // Sheet 2: SKU UOM (67 cols)
+  const wsUom = wb.addWorksheet('SKU UOM');
+  result.skuUomRows.forEach((r) => wsUom.addRow(r));
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportAdvPackingListWorkbook(result: AsnProcessResult): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'EFL 3PL AMANTE Automation Engine';
+
+  const ws = wb.addWorksheet('ADV');
+  ws.addRow(ADV_PL_HEADERS);
+
+  result.advPlRows.forEach((it) => {
+    ws.addRow([
+      it.poNo,
+      it.ctnNo,
+      it.description,
+      it.partNo,
+      it.size,
+      it.qty,
+      it.gtin ? `'${it.gtin}` : '',
+      it.invoiceNo,
+    ]);
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportMailShareAsnWorkbook(result: AsnProcessResult): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'EFL 3PL AMANTE Automation Engine';
+
+  const wsMaster = wb.addWorksheet('ASN Master');
+  result.asnMasterRows.forEach((r) => wsMaster.addRow(r));
+
+  const wsDetail = wb.addWorksheet('ASN DETAIL');
+  result.asnDetailRows.forEach((r) => wsDetail.addRow(r));
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+/**
+ * Export All Middleware Upload Files + Standardized PL into a single ZIP package
+ */
+export async function exportCompleteAsnZip(result: AsnProcessResult): Promise<Blob> {
+  const zip = new JSZip();
+  const ts = result.timestamp;
+
+  const [blobAsn, blobPo, blobItem, blobAdv, blobMail] = await Promise.all([
+    exportAsnDetailsWorkbook(result),
+    exportInboundOrdersWorkbook(result),
+    exportItemMasterWorkbook(result),
+    exportAdvPackingListWorkbook(result),
+    exportMailShareAsnWorkbook(result),
+  ]);
+
+  // Folder 1: Middleware Upload file
+  const folderMw = zip.folder('Middleware Upload file');
+  folderMw?.file(`ASN Details_${ts}.xlsx`, blobAsn);
+  folderMw?.file(`Inbound Orders_${ts}.xlsx`, blobPo);
+  folderMw?.file(`Item Master_${ts}.xlsx`, blobItem);
+
+  // Folder 2: Mail Share ASN & PL
+  const folderMail = zip.folder('Mail Share ASN & PL');
+  folderMail?.file(`ASN_DETAIL_${ts}.xlsx`, blobMail);
+  folderMail?.file(`BULK TO ADV PL CONVERTER_${ts}.xlsx`, blobAdv);
+
+  return await zip.generateAsync({ type: 'blob' });
+}
+
+/**
+ * Copy Formatted Email Table with full colors, borders & summary stats
+ */
+export async function copyAsnEmailTable(result: AsnProcessResult): Promise<void> {
+  const { kpis, invoiceNumber } = result;
+
+  const html = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:10pt;width:320px;">
+    <thead>
+      <tr style="background-color:#F1F5F9;font-weight:bold;text-align:center;">
+        <th style="border:1px solid #CBD5E1;padding:6px 10px;">AMANTE</th>
+        <th style="border:1px solid #CBD5E1;padding:6px 10px;">INBOUND</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr style="background-color:#1E293B;color:#FFFFFF;text-align:center;font-weight:bold;">
+        <td colspan="2" style="border:1px solid #0F172A;padding:8px 10px;">AMANTE-${invoiceNumber}</td>
+      </tr>
+      <tr>
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;font-weight:bold;">PCS QTY:</td>
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;text-align:right;font-weight:bold;">${kpis.totalPieces.toLocaleString()}</td>
+      </tr>
+      <tr style="background-color:#F8FAFC;">
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;font-weight:bold;">CTN:</td>
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;text-align:right;font-weight:bold;">${kpis.totalCartons.toLocaleString()}</td>
+      </tr>
+      <tr>
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;font-weight:bold;">CBM:</td>
+        <td style="border:1px solid #CBD5E1;padding:6px 10px;text-align:right;font-weight:bold;">${kpis.totalCbm.toFixed(3)}</td>
+      </tr>
+      <tr style="background-color:#DCFCE7;color:#166534;text-align:center;font-weight:bold;">
+        <td colspan="2" style="border:1px solid #86EFAC;padding:6px 10px;">ASN UPLOAD READY</td>
+      </tr>
+    </tbody>
+  </table>`;
+
+  const plainText = `AMANTE INBOUND DETAILS:
+Invoice: AMANTE-${invoiceNumber}
+PCS QTY: ${kpis.totalPieces}
+CTN: ${kpis.totalCartons}
+CBM: ${kpis.totalCbm.toFixed(3)}
+Status: ASN UPLOAD READY`;
+
+  const blobHtml = new Blob([html], { type: 'text/html' });
+  const blobText = new Blob([plainText], { type: 'text/plain' });
+
+  const item = new ClipboardItem({
+    'text/html': blobHtml,
+    'text/plain': blobText,
+  });
+
+  await navigator.clipboard.write([item]);
+}

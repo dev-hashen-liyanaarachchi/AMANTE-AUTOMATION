@@ -88,6 +88,7 @@ import { CityPakCreatorView } from './components/CityPakCreatorView';
 import { OutboundPlGeneratorView } from './components/OutboundPlGeneratorView';
 import { BarcodePickView } from './components/BarcodePickView';
 import { EcomGdnView } from './components/EcomGdnView';
+import { AmanteAsnView } from './components/AmanteAsnView';
 
 type SheetTabName =
   | 'BUTTON'
@@ -185,6 +186,13 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       description: 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.',
       status: 'active',
       category: 'Reconciliation & Dispatch',
+    },
+    {
+      id: 'amante-asn',
+      name: 'AMANTE ASN & Inbound Generator',
+      description: 'Generates ASN Details, Inbound Orders PO Master/Details, HU_IDs, Item Master (63-col SKU Master & 67-col SKU UOM), and converted ADV Packing Lists.',
+      status: 'active',
+      category: 'Inbound & ASN Management',
     },
   ],
 };
@@ -1959,6 +1967,36 @@ export function App() {
               isDark={isDark}
               selectedCustomer={selectedCustomer}
               notify={notify}
+            />
+          ) : selectedMacroId === 'amante-asn' ? (
+            <AmanteAsnView
+              isDark={isDark}
+              selectedCustomer={selectedCustomer}
+              notify={notify}
+              masterSkuRows={skuMasterRows || []}
+              skuUpdatedAt={skuLastSynced}
+              skuSource={skuSource}
+              onRefreshSku={async () => {
+                setIsBusy(true);
+                setBusyText('Refreshing Master SKU DB from Supabase / Local Cache...');
+                try {
+                  const res = await fetchSkuFromDatabase(SKU_HEADERS);
+                  setSkuMasterRows(res.rows);
+                  setSkuSource(res.source);
+                  setSkuLastSynced(res.updatedAt);
+                  notify(
+                    'success',
+                    `Master SKU DB refreshed from ${res.source.toUpperCase()} (${(
+                      res.rows.length - 1
+                    ).toLocaleString()} rows).`
+                  );
+                } catch (err: any) {
+                  notify('error', `Failed to reload Master SKU: ${err?.message || err}`);
+                } finally {
+                  setIsBusy(false);
+                }
+              }}
+              onUploadSku={handleUploadSkuFromFile}
             />
           ) : selectedMacroId !== 'daraz-pick' ? (
             <div
