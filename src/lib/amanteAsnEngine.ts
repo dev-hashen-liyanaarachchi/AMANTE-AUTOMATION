@@ -53,6 +53,7 @@ export interface AsnProcessResult {
   poDetailRows: any[][];
   skuMasterRows: any[][];
   skuUomRows: any[][];
+  distinctOrders?: string[];
   kpis: {
     totalPieces: number;
     totalCartons: number;
@@ -414,6 +415,22 @@ export function cleanGtinString(val: any): string {
 }
 
 /**
+ * Strips client prefix (e.g. AMANTE-, AMANTE_) if already attached to order number
+ */
+export function cleanOrderNumber(ord: any, clientPrefix: string = 'AMANTE'): string {
+  let s = cleanText(ord);
+  if (!s) return '';
+  const prefixDash = `${clientPrefix.toUpperCase()}-`;
+  const prefixUnderscore = `${clientPrefix.toUpperCase()}_`;
+  if (s.toUpperCase().startsWith(prefixDash)) {
+    s = s.substring(prefixDash.length).trim();
+  } else if (s.toUpperCase().startsWith(prefixUnderscore)) {
+    s = s.substring(prefixUnderscore.length).trim();
+  }
+  return s;
+}
+
+/**
  * Suffix generator matching VBA GetSuffix: 0->A, 1->B, 25->Z, 26->AA, etc.
  */
 export function getLetterSuffix(idx: number): string {
@@ -699,12 +716,14 @@ function parseAlreadyAdvPl(
     const qty = cleanNumeric(row[colQty]);
     if (!gtin && qty <= 0) continue;
 
-    const po = cleanText(row[colPo]) || invoiceNo;
+    const rawPo = cleanText(row[colPo]);
+    const rawInv = cleanText(row[colInv]);
+    const po = cleanOrderNumber(rawPo || rawInv || invoiceNo);
     const ctn = cleanNumeric(row[colCtn]) || 1;
     const part = cleanText(row[colPart]);
     const size = cleanText(row[colSize]);
     const desc = cleanText(row[colDesc]);
-    const inv = cleanText(row[colInv]) || invoiceNo;
+    const inv = cleanOrderNumber(rawInv || rawPo || invoiceNo);
 
     // Extract style from desc if available, e.g. "PPK92501(PPK92501_)"
     let style = part;
@@ -945,32 +964,56 @@ export function executeAsnPipeline(
       const suffix = isMultiItem ? getLetterSuffix(itemIdx) : '';
       item.huId = `${huPrefix}-${ctnStr}${suffix}`;
       const colorShort = item.color ? item.color.replace(/\s+/g, '').substring(0, 4).toUpperCase() : 'CMB4';
-      item.supplierHu = `${invoiceNo}-${colorShort}-${ctnNum}${suffix}`;
+      const rawOrd = cleanText(item.invoiceNo || item.poNo || invoiceNo);
+      const itemOrder = cleanOrderNumber(rawOrd, clientCode);
+      item.supplierHu = `${itemOrder}-${colorShort}-${ctnNum}${suffix}`;
     });
 
     ctnCounter++;
   });
 
+  // 5. Collect distinct Orders for ASN Master & PO_MASTER (order of appearance)
+  const distinctOrders: string[] = [];
+  const seenOrders = new Set<string>();
+
+  plItems.forEach((item) => {
+    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
+    const ord = cleanOrderNumber(rawOrd, clientCode);
+    if (ord && !seenOrders.has(ord)) {
+      seenOrders.add(ord);
+      distinctOrders.push(ord);
+    }
+  });
+
+  if (distinctOrders.length === 0 && invoiceNo) {
+    const cleanInv = cleanOrderNumber(invoiceNo, clientCode);
+    if (cleanInv) distinctOrders.push(cleanInv);
+  }
+
   // 5. Build ASN Master & ASN DETAIL Rows
   const asnMasterRows: any[][] = [ASN_MASTER_HEADERS];
-  const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
-  asnMasterRow[3] = 'NEW';
-  asnMasterRow[4] = whId;
-  asnMasterRow[5] = clientCode;
-  asnMasterRow[7] = `${clientCode}-${invoiceNo}`;
-  asnMasterRow[8] = clientCode;
-  asnMasterRow[9] = 'O';
-  asnMasterRow[11] = 46093; // Excel date serial or current date
-  asnMasterRows.push(asnMasterRow);
+  distinctOrders.forEach((ord) => {
+    const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
+    asnMasterRow[3] = 'NEW';
+    asnMasterRow[4] = whId;
+    asnMasterRow[5] = clientCode;
+    asnMasterRow[7] = `${clientCode}-${ord}`;
+    asnMasterRow[8] = clientCode;
+    asnMasterRow[9] = 'O';
+    asnMasterRow[11] = 46093; // Excel date serial or current date
+    asnMasterRows.push(asnMasterRow);
+  });
 
   const asnDetailRows: any[][] = [ASN_DETAIL_HEADERS];
   plItems.forEach((item, idx) => {
     const lineNum = idx + 1;
+    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
+    const itemOrder = cleanOrderNumber(rawOrd, clientCode);
     const row = new Array(ASN_DETAIL_HEADERS.length).fill('');
     row[3] = 'NEW';
     row[4] = whId;
     row[5] = clientCode;
-    row[7] = `${clientCode}-${invoiceNo}`;
+    row[7] = `${clientCode}-${itemOrder}`;
     row[8] = lineNum;
     row[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
     row[11] = 0;
@@ -978,7 +1021,7 @@ export function executeAsnPipeline(
     row[13] = item.supplierHu;
     row[15] = item.qty;
     row[16] = lineNum;
-    row[18] = `${clientCode}-${invoiceNo}`;
+    row[18] = `${clientCode}-${itemOrder}`;
     row[19] = item.partNo;
     row[20] = item.size;
     row[21] = item.style;
@@ -996,25 +1039,29 @@ export function executeAsnPipeline(
 
   // 6. Build PO_MASTER & PO_DETAILS Rows
   const poMasterRows: any[][] = [PO_MASTER_HEADERS];
-  const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill('');
-  poMasterRow[3] = 'NEW';
-  poMasterRow[4] = whId;
-  poMasterRow[5] = clientCode;
-  poMasterRow[7] = `${clientCode}-${invoiceNo}`;
-  poMasterRow[8] = 'Purchase Orders';
-  poMasterRow[9] = clientCode;
-  poMasterRow[10] = 'O';
-  poMasterRow[12] = 'N';
-  poMasterRows.push(poMasterRow);
+  distinctOrders.forEach((ord) => {
+    const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill('');
+    poMasterRow[3] = 'NEW';
+    poMasterRow[4] = whId;
+    poMasterRow[5] = clientCode;
+    poMasterRow[7] = `${clientCode}-${ord}`;
+    poMasterRow[8] = 'Purchase Orders';
+    poMasterRow[9] = clientCode;
+    poMasterRow[10] = 'O';
+    poMasterRow[12] = 'N';
+    poMasterRows.push(poMasterRow);
+  });
 
   const poDetailRows: any[][] = [PO_DETAILS_HEADERS];
   plItems.forEach((item, idx) => {
     const lineNum = idx + 1;
+    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
+    const itemOrder = cleanOrderNumber(rawOrd, clientCode);
     const row = new Array(PO_DETAILS_HEADERS.length).fill('');
     row[4] = 'NEW';
     row[5] = whId;
     row[6] = clientCode;
-    row[8] = `${clientCode}-${invoiceNo}`;
+    row[8] = `${clientCode}-${itemOrder}`;
     row[9] = lineNum;
     row[11] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
     row[12] = 0;
@@ -1110,6 +1157,7 @@ export function executeAsnPipeline(
     poDetailRows,
     skuMasterRows,
     skuUomRows,
+    distinctOrders,
     kpis: {
       totalPieces,
       totalCartons,
@@ -1118,7 +1166,7 @@ export function executeAsnPipeline(
       uniqueSkus: distinctGtins.size,
       newItemMasterCount: distinctGtins.size,
     },
-    invoiceNumber: invoiceNo,
+    invoiceNumber: distinctOrders.length > 0 ? distinctOrders.join('_') : invoiceNo,
     timestamp: formatTimestamp(),
   };
 }
@@ -1256,7 +1304,8 @@ export async function exportCompleteAsnZip(result: AsnProcessResult): Promise<Bl
  * Copy Formatted Email Table with full colors, borders & summary stats
  */
 export async function copyAsnEmailTable(result: AsnProcessResult): Promise<void> {
-  const { kpis, invoiceNumber } = result;
+  const { kpis, invoiceNumber, distinctOrders } = result;
+  const ordersDisplay = distinctOrders && distinctOrders.length > 0 ? distinctOrders.join(', ') : invoiceNumber;
 
   const html = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:10pt;width:320px;">
     <thead>
@@ -1267,7 +1316,7 @@ export async function copyAsnEmailTable(result: AsnProcessResult): Promise<void>
     </thead>
     <tbody>
       <tr style="background-color:#1E293B;color:#FFFFFF;text-align:center;font-weight:bold;">
-        <td colspan="2" style="border:1px solid #0F172A;padding:8px 10px;">AMANTE-${invoiceNumber}</td>
+        <td colspan="2" style="border:1px solid #0F172A;padding:8px 10px;">AMANTE-${ordersDisplay}</td>
       </tr>
       <tr>
         <td style="border:1px solid #CBD5E1;padding:6px 10px;font-weight:bold;">PCS QTY:</td>
@@ -1288,7 +1337,7 @@ export async function copyAsnEmailTable(result: AsnProcessResult): Promise<void>
   </table>`;
 
   const plainText = `AMANTE INBOUND DETAILS:
-Invoice: AMANTE-${invoiceNumber}
+Invoice: AMANTE-${ordersDisplay}
 PCS QTY: ${kpis.totalPieces}
 CTN: ${kpis.totalCartons}
 CBM: ${kpis.totalCbm.toFixed(3)}
