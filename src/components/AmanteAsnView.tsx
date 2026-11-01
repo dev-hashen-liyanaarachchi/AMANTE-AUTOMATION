@@ -110,7 +110,7 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
 
   // Active Tab & Filters
   const [activeTab, setActiveTab] = useState<TabType>('asn_details');
-  const [subTab, setSubTab] = useState<'master' | 'detail'>('detail');
+  const [subTab, setSubTab] = useState<'master' | 'detail' | 'mail_detail'>('detail');
   const [itemMasterSubTab, setItemMasterSubTab] = useState<'sku_master' | 'sku_uom'>('sku_master');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -379,7 +379,12 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
     const q = searchQuery.toLowerCase().trim();
 
     if (activeTab === 'asn_details') {
-      const rows = subTab === 'master' ? processedResult.asnMasterRows : processedResult.asnDetailRows;
+      const rows =
+        subTab === 'master'
+          ? processedResult.asnMasterRows
+          : subTab === 'mail_detail'
+          ? processedResult.asnMailDetailRows || processedResult.asnDetailRows
+          : processedResult.asnDetailRows;
       if (!q) return rows;
       return rows.filter((r, idx) => {
         if (idx === 0) return true; // keep header
@@ -1154,7 +1159,7 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
           {/* Sub-Tabs for Multi-sheet datasets */}
           {activeTab === 'asn_details' && (
             <div
-              className={`px-4 py-2 border-b flex items-center gap-2 text-xs ${
+              className={`px-4 py-2 border-b flex items-center gap-2 text-xs flex-wrap ${
                 isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50/60 border-slate-200'
               }`}
             >
@@ -1172,7 +1177,22 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                ASN DETAIL (38 Columns)
+                ASN DETAIL - Middleware (38 Cols)
+              </button>
+              <button
+                onClick={() => {
+                  setSubTab('mail_detail');
+                  setPage(1);
+                }}
+                className={`px-3 py-1 rounded-lg font-bold transition-all ${
+                  subTab === 'mail_detail'
+                    ? 'bg-emerald-600 text-white'
+                    : isDark
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ASN DETAIL - Mail Share (38 Cols)
               </button>
               <button
                 onClick={() => {
@@ -1187,7 +1207,7 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                ASN Master (21 Columns)
+                ASN Master ({processedResult.asnMasterRows.length - 1} Orders)
               </button>
             </div>
           )}

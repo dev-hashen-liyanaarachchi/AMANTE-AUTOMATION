@@ -41,6 +41,7 @@ export interface PlLineItem {
   gtin: string;
   invoiceNo: string;
   supplierHu: string;
+  mailSupplierHu?: string;
   huId: string;
   cbmFactor: number;
 }
@@ -49,6 +50,7 @@ export interface AsnProcessResult {
   advPlRows: PlLineItem[];
   asnMasterRows: any[][];
   asnDetailRows: any[][];
+  asnMailDetailRows?: any[][];
   poMasterRows: any[][];
   poDetailRows: any[][];
   skuMasterRows: any[][];
@@ -431,6 +433,51 @@ export function cleanOrderNumber(ord: any, clientPrefix: string = 'AMANTE'): str
 }
 
 /**
+ * Builds Middleware Supplier HU with a max character limit of 30.
+ * Format: {order}-{color}-{ctnNum}{suffix}
+ * Only shortens/abbreviates color if the total length exceeds 30 characters.
+ */
+export function buildSupplierHu(
+  orderNo: string,
+  color: string,
+  ctnNum: number | string,
+  suffix: string
+): string {
+  const ord = cleanText(orderNo);
+  const col = cleanText(color).toUpperCase() || 'CMB4';
+  const ctnStr = `${ctnNum}${suffix}`;
+
+  // Try full unshortened name first
+  const fullHu = `${ord}-${col}-${ctnStr}`;
+  if (fullHu.length <= 30) {
+    return fullHu;
+  }
+
+  // If length > 30, abbreviate common words
+  let shortenedColor = col
+    .replace(/\bWATER\b/g, 'WTR')
+    .replace(/\bCOLOUR\b/g, 'CLR')
+    .replace(/\bCOLOR\b/g, 'CLR')
+    .replace(/\bFLORAL\b/g, 'FLRL')
+    .replace(/\bPRINT\b/g, 'PRT')
+    .replace(/\bSANDALWOOD\b/g, 'SNDLWD')
+    .replace(/\bBLOSSOM\b/g, 'BLSM');
+
+  const huWithAbbr = `${ord}-${shortenedColor}-${ctnStr}`;
+  if (huWithAbbr.length <= 30) {
+    return huWithAbbr;
+  }
+
+  // If still > 30, truncate color to fit within exactly 30 characters
+  const fixedLen = ord.length + 1 + 1 + ctnStr.length; // `${ord}-${...}-${ctnStr}`
+  const maxColorLen = Math.max(3, 30 - fixedLen);
+  shortenedColor = shortenedColor.substring(0, maxColorLen).trim();
+
+  const finalHu = `${ord}-${shortenedColor}-${ctnStr}`;
+  return finalHu.substring(0, 30);
+}
+
+/**
  * Suffix generator matching VBA GetSuffix: 0->A, 1->B, 25->Z, 26->AA, etc.
  */
 export function getLetterSuffix(idx: number): string {
@@ -642,7 +689,8 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
 export function standardizeCustomerPl(
   rawPlRows: any[][],
   skuLookupMap: Map<string, { partNo: string; gtin: string; description: string }>,
-  detectedInvoice: string = 'EMRTN31226'
+  detectedInvoice: string = 'EMRTN31226',
+  itemRecordsMap?: Map<string, RawItemRecord>
 ): PlLineItem[] {
   if (!rawPlRows || rawPlRows.length === 0) return [];
 
@@ -654,9 +702,9 @@ export function standardizeCustomerPl(
     const rowStr = (rawPlRows[r] || []).map((c) => cleanText(c).toLowerCase()).join(' ');
     const hasOrder = rowStr.includes('po no') || rowStr.includes('order no') || rowStr.includes('po') || rowStr.includes('order');
     const hasCtn = rowStr.includes('ctn no') || rowStr.includes('carton') || rowStr.includes('ctn');
-    const hasGtin = rowStr.includes('gtin no') || rowStr.includes('gtin') || rowStr.includes('barcode');
-    const hasQty = rowStr.includes('qty') || rowStr.includes('quantity');
-    if ((hasOrder || hasCtn) && hasGtin && (hasQty || rowStr.includes('part no'))) {
+    const hasGtin = rowStr.includes('gtin no') || rowStr.includes('gtin') || rowStr.includes('barcode') || rowStr.includes('sku') || rowStr.includes('part no');
+    const hasQty = rowStr.includes('qty') || rowStr.includes('quantity') || rowStr.includes('pcs');
+    if ((hasOrder || hasCtn) && hasGtin && (hasQty || rowStr.includes('part no') || rowStr.includes('sku') || rowStr.includes('gtin'))) {
       isAdv = true;
       advHeaderIdx = r;
       break;
@@ -664,7 +712,7 @@ export function standardizeCustomerPl(
   }
 
   if (isAdv) {
-    return parseAlreadyAdvPl(rawPlRows, detectedInvoice, advHeaderIdx);
+    return parseAlreadyAdvPl(rawPlRows, detectedInvoice, advHeaderIdx, skuLookupMap, itemRecordsMap);
   }
 
   // Otherwise, process as Bulk Format with Size Grid (VBA ADVBULK1 -> ADVBULK10)
@@ -674,7 +722,9 @@ export function standardizeCustomerPl(
 function parseAlreadyAdvPl(
   rawRows: any[][],
   invoiceNo: string,
-  headerRowIdx: number = 0
+  headerRowIdx: number = 0,
+  skuLookupMap?: Map<string, { partNo: string; gtin: string; description: string }>,
+  itemRecordsMap?: Map<string, RawItemRecord>
 ): PlLineItem[] {
   const items: PlLineItem[] = [];
   const headers = (rawRows[headerRowIdx] || []).map((h) => cleanText(h).toLowerCase());
@@ -687,52 +737,83 @@ function parseAlreadyAdvPl(
   let colQty = -1;
   let colGtin = -1;
   let colInv = -1;
+  let colColor = -1;
+  let colStyle = -1;
 
   headers.forEach((h, idx) => {
-    if (h === 'po no' || h === 'order no' || h === 'po' || h === 'order') colPo = idx;
-    else if (h === 'ctn no' || h === 'carton no' || h === 'ctn' || h === 'carton') colCtn = idx;
-    else if (h === 'description' || h === 'desc' || h === 'part description') colDesc = idx;
-    else if (h === 'part no' || h === 'part' || h === 'sku') colPart = idx;
+    if (h === 'po no' || h === 'order no' || h === 'po' || h === 'order' || h === 'order_no' || h === 'po_no') colPo = idx;
+    else if (h === 'ctn no' || h === 'carton no' || h === 'ctn' || h === 'carton' || h === 'box' || h === 'ctn_no') colCtn = idx;
+    else if (h === 'description' || h === 'desc' || h === 'part description' || h === 'item description') colDesc = idx;
+    else if (h === 'part no' || h === 'part' || h === 'sku' || h === 'item no' || h === 'part_no') colPart = idx;
     else if (h === 'size') colSize = idx;
-    else if (h === 'qty' || h === 'quantity') colQty = idx;
-    else if (h === 'gtin no' || h === 'gtin' || h === 'barcode' || h === 'sales gtin no') colGtin = idx;
-    else if (h === 'invoice' || h === 'invoice no') colInv = idx;
+    else if (h === 'qty' || h === 'quantity' || h === 'pcs') colQty = idx;
+    else if (h === 'gtin no' || h === 'gtin' || h === 'barcode' || h === 'sales gtin no' || h === 'ean' || h === 'upc') colGtin = idx;
+    else if (h === 'invoice' || h === 'invoice no' || h === 'inv' || h === 'invoice_no') colInv = idx;
+    else if (h === 'color' || h === 'colour') colColor = idx;
+    else if (h === 'style' || h === 'style no' || h === 'style code') colStyle = idx;
   });
 
   if (colPo === -1) colPo = 0;
   if (colCtn === -1) colCtn = 1;
-  if (colDesc === -1) colDesc = 2;
-  if (colPart === -1) colPart = 3;
-  if (colSize === -1) colSize = 4;
-  if (colQty === -1) colQty = 5;
-  if (colGtin === -1) colGtin = 6;
-  if (colInv === -1) colInv = 7;
 
   for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
     const row = rawRows[r];
     if (!row || row.length === 0) continue;
 
-    const gtin = cleanGtinString(row[colGtin]);
-    const qty = cleanNumeric(row[colQty]);
-    if (!gtin && qty <= 0) continue;
+    let gtin = colGtin !== -1 ? cleanGtinString(row[colGtin]) : '';
+    let part = colPart !== -1 ? cleanText(row[colPart]) : '';
+    const qty = colQty !== -1 ? cleanNumeric(row[colQty]) : 1;
+    if (!gtin && !part && qty <= 0) continue;
 
-    const rawPo = cleanText(row[colPo]);
-    const rawInv = cleanText(row[colInv]);
+    const rawPo = colPo !== -1 ? cleanText(row[colPo]) : '';
+    const rawInv = colInv !== -1 ? cleanText(row[colInv]) : '';
     const po = cleanOrderNumber(rawPo || rawInv || invoiceNo);
-    const ctn = cleanNumeric(row[colCtn]) || 1;
-    const part = cleanText(row[colPart]);
-    const size = cleanText(row[colSize]);
-    const desc = cleanText(row[colDesc]);
+    const ctn = colCtn !== -1 ? cleanNumeric(row[colCtn]) || 1 : 1;
+    let size = colSize !== -1 ? cleanText(row[colSize]) : '';
+    let desc = colDesc !== -1 ? cleanText(row[colDesc]) : '';
+    let color = colColor !== -1 ? cleanText(row[colColor]) : '';
+    let style = colStyle !== -1 ? cleanText(row[colStyle]) : '';
     const inv = cleanOrderNumber(rawInv || rawPo || invoiceNo);
 
-    // Extract style from desc if available, e.g. "PPK92501(PPK92501_)"
-    let style = part;
-    const styleMatch = desc.match(/\b([A-Z0-9]{5,12})\(/);
-    if (styleMatch && styleMatch[1]) style = styleMatch[1];
+    // Enrich missing fields from itemRecordsMap (Items.xlsx) or skuLookupMap
+    if (gtin) {
+      if (itemRecordsMap && itemRecordsMap.has(gtin)) {
+        const itemRec = itemRecordsMap.get(gtin)!;
+        if (!desc) desc = itemRec.description;
+      }
+      if (skuLookupMap && skuLookupMap.has(gtin)) {
+        const skuRec = skuLookupMap.get(gtin)!;
+        if (!part) part = skuRec.partNo;
+        if (!desc) desc = skuRec.description;
+      }
+    } else if (part) {
+      if (skuLookupMap && skuLookupMap.has(part.toUpperCase())) {
+        const skuRec = skuLookupMap.get(part.toUpperCase())!;
+        if (!gtin) gtin = skuRec.gtin;
+        if (!desc) desc = skuRec.description;
+      }
+    }
 
-    let color = '';
-    const colorMatch = desc.match(/\)\s+([A-Za-z0-9_\s]+)\s+[A-Za-z0-9]+$/);
-    if (colorMatch && colorMatch[1]) color = colorMatch[1].trim();
+    // Extract style from desc if available, e.g. "PPK92501(PPK92501_)"
+    if (!style && desc) {
+      const styleMatch = desc.match(/\b([A-Z0-9]{5,12})\(/);
+      if (styleMatch && styleMatch[1]) style = styleMatch[1];
+      else style = part;
+    } else if (!style) {
+      style = part;
+    }
+
+    // Extract color from desc if missing
+    if (!color && desc) {
+      const colorMatch = desc.match(/\)\s+([A-Za-z0-9_\s]+)\s+[A-Za-z0-9]+$/);
+      if (colorMatch && colorMatch[1]) color = colorMatch[1].trim();
+    }
+
+    // Extract size from desc if missing
+    if (!size && desc) {
+      const sizeMatch = desc.match(/\s+([A-Za-z0-9]{1,4})$/);
+      if (sizeMatch && sizeMatch[1]) size = sizeMatch[1].trim();
+    }
 
     items.push({
       poNo: po,
@@ -937,7 +1018,7 @@ export function executeAsnPipeline(
   }
 
   // 3. Standardize Packing List
-  const plItems = standardizeCustomerPl(rawPlRows, skuLookupMap, invoiceNo);
+  const plItems = standardizeCustomerPl(rawPlRows, skuLookupMap, invoiceNo, itemRecordsMap);
   if (plItems.length === 0) {
     throw new Error('No valid packing list items could be parsed. Check your PL sheet format.');
   }
@@ -963,10 +1044,15 @@ export function executeAsnPipeline(
       item.cbmFactor = weightFactor;
       const suffix = isMultiItem ? getLetterSuffix(itemIdx) : '';
       item.huId = `${huPrefix}-${ctnStr}${suffix}`;
-      const colorShort = item.color ? item.color.replace(/\s+/g, '').substring(0, 4).toUpperCase() : 'CMB4';
+      const colorClean = item.color ? item.color.trim() : 'CMB4';
       const rawOrd = cleanText(item.invoiceNo || item.poNo || invoiceNo);
       const itemOrder = cleanOrderNumber(rawOrd, clientCode);
-      item.supplierHu = `${itemOrder}-${colorShort}-${ctnNum}${suffix}`;
+
+      // Middleware: full supplier HU (max 30 chars, unshortened if <= 30)
+      item.supplierHu = buildSupplierHu(itemOrder, colorClean, ctnNum, suffix);
+
+      // Mail Share: carton + suffix only (e.g. 1A, 1B, 2A)
+      item.mailSupplierHu = `${ctnNum}${suffix}`;
     });
 
     ctnCounter++;
@@ -990,7 +1076,7 @@ export function executeAsnPipeline(
     if (cleanInv) distinctOrders.push(cleanInv);
   }
 
-  // 5. Build ASN Master & ASN DETAIL Rows
+  // 5. Build ASN Master, ASN DETAIL & Mail Share ASN DETAIL Rows
   const asnMasterRows: any[][] = [ASN_MASTER_HEADERS];
   distinctOrders.forEach((ord) => {
     const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
@@ -1005,10 +1091,14 @@ export function executeAsnPipeline(
   });
 
   const asnDetailRows: any[][] = [ASN_DETAIL_HEADERS];
+  const asnMailDetailRows: any[][] = [ASN_DETAIL_HEADERS];
+
   plItems.forEach((item, idx) => {
     const lineNum = idx + 1;
     const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
     const itemOrder = cleanOrderNumber(rawOrd, clientCode);
+
+    // 1. Middleware Upload ASN DETAIL row
     const row = new Array(ASN_DETAIL_HEADERS.length).fill('');
     row[3] = 'NEW';
     row[4] = whId;
@@ -1018,11 +1108,12 @@ export function executeAsnPipeline(
     row[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
     row[11] = 0;
     row[12] = item.huId;
-    row[13] = item.supplierHu;
+    row[13] = item.supplierHu; // Full supplier HU (max 30 chars)
+    row[14] = ''; // LOT_NUMBER empty in Middleware
     row[15] = item.qty;
     row[16] = lineNum;
     row[18] = `${clientCode}-${itemOrder}`;
-    row[19] = item.partNo;
+    row[19] = item.partNo; // GEN_ATTRIBUTE_VALUE1 is Part No in Middleware
     row[20] = item.size;
     row[21] = item.style;
     row[22] = 'NA';
@@ -1035,6 +1126,35 @@ export function executeAsnPipeline(
     row[33] = 1;
     row[34] = item.cbmFactor;
     asnDetailRows.push(row);
+
+    // 2. Mail Share ASN DETAIL row (Matches reference file & user Image 1)
+    const mailRow = new Array(ASN_DETAIL_HEADERS.length).fill('');
+    mailRow[3] = 'NEW';
+    mailRow[4] = whId;
+    mailRow[5] = clientCode;
+    mailRow[7] = `${clientCode}-${itemOrder}`;
+    mailRow[8] = lineNum;
+    mailRow[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    mailRow[11] = 0;
+    mailRow[12] = item.huId;
+    mailRow[13] = item.mailSupplierHu || `${item.ctnNo}`; // SUPPLIER_HU is Carton+Suffix (e.g. 1A, 2A)
+    mailRow[14] = itemOrder; // LOT_NUMBER has the Order Number (e.g. EMRTN31226)
+    mailRow[15] = item.qty;
+    mailRow[16] = lineNum;
+    mailRow[18] = `${clientCode}-${itemOrder}`;
+    mailRow[19] = item.color || 'CMB4'; // GEN_ATTRIBUTE_VALUE1 is Color (e.g. CMB4, SANDALWOOD, etc.)
+    mailRow[20] = item.size;
+    mailRow[21] = item.style;
+    mailRow[22] = 'NA';
+    mailRow[23] = 'NA';
+    mailRow[24] = item.partNo;
+    mailRow[25] = 1;
+    mailRow[30] = 'N';
+    mailRow[31] = 'PCS';
+    mailRow[32] = 'CTN';
+    mailRow[33] = 1;
+    mailRow[34] = item.cbmFactor;
+    asnMailDetailRows.push(mailRow);
   });
 
   // 6. Build PO_MASTER & PO_DETAILS Rows
@@ -1153,6 +1273,7 @@ export function executeAsnPipeline(
     advPlRows: plItems,
     asnMasterRows,
     asnDetailRows,
+    asnMailDetailRows,
     poMasterRows,
     poDetailRows,
     skuMasterRows,
@@ -1263,7 +1384,8 @@ export async function exportMailShareAsnWorkbook(result: AsnProcessResult): Prom
   result.asnMasterRows.forEach((r) => wsMaster.addRow(r));
 
   const wsDetail = wb.addWorksheet('ASN DETAIL');
-  result.asnDetailRows.forEach((r) => wsDetail.addRow(r));
+  const detailRows = result.asnMailDetailRows || result.asnDetailRows;
+  detailRows.forEach((r) => wsDetail.addRow(r));
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], {
