@@ -68,6 +68,15 @@ export interface AsnProcessResult {
   timestamp: string;
 }
 
+export interface SkuLookupRecord {
+  partNo: string;
+  gtin: string;
+  description: string;
+  style: string;
+  color: string;
+  size: string;
+}
+
 export interface RawItemRecord {
   warehouseId: string;
   clientCode: string;
@@ -77,6 +86,10 @@ export interface RawItemRecord {
   description: string;
   uom: string;
   classId: string;
+  alternateItemNumber?: string;
+  style?: string;
+  color?: string;
+  size?: string;
 }
 
 // ----------------------------------------------------------------------------
@@ -433,6 +446,52 @@ export function cleanOrderNumber(ord: any, clientPrefix: string = 'AMANTE'): str
 }
 
 /**
+ * Accurately parse style code, color description, and garment size from Amante item descriptions.
+ * Examples:
+ * - "E SHIMMERING WHISPER NON WIRED BRA BRA123401(BRA123401_) WINDSOR WINE 32B" -> { style: "BRA123401", color: "WINDSOR WINE", size: "32B" }
+ * - "E AMORE DEMI BRA BRA09301(BRA09301_) COPPER COIN 34C" -> { style: "BRA09301", color: "COPPER COIN", size: "34C" }
+ * - "E FLORAL ROMANCE BRA10301(BCFR31_S1030) BLACK 38D" -> { style: "BRA10301", color: "BLACK", size: "38D" }
+ * - "E CASUAL CHIC PAN10901(PGCC01_S1009) BLACK L" -> { style: "PAN10901", color: "BLACK", size: "L" }
+ */
+export function parseStyleColorSizeFromDesc(desc: string): {
+  style: string;
+  color: string;
+  size: string;
+} {
+  let style = '';
+  let color = '';
+  let size = '';
+  if (!desc) return { style, color, size };
+
+  // 1. Extract style code: usually before/inside parentheses, e.g. BRA123401(BRA123401_)
+  const parenMatch = desc.match(/\b([A-Z0-9_-]{5,15})\s*\(([^)]+)\)/i);
+  if (parenMatch) {
+    style = parenMatch[1];
+  } else {
+    const singleParen = desc.match(/\(([^)]+)\)/);
+    if (singleParen) style = singleParen[1].replace(/_+$/, '');
+  }
+
+  // 2. Extract after closing parenthesis ')'
+  const parenIdx = desc.lastIndexOf(')');
+  const suffix = parenIdx !== -1 ? desc.substring(parenIdx + 1).trim() : desc.trim();
+
+  // 3. Match size at end of suffix
+  // Sizes: cup sizes (32B, 34C, 36DD, 40B, 42C), alpha (XS, S, M, L, XL, XXL, 2XL, 3XL, 4XL, FREE, FS), numeric (28, 30, 32, 34, 36)
+  const sizeRegex = /\b([0-9]{2}[A-Z]{1,2}|X{0,2}[SML]|XXL|[2-4]XL|FREE|FS|[0-9]{2,3})\b$/i;
+  const sizeMatch = suffix.match(sizeRegex);
+  if (sizeMatch) {
+    size = sizeMatch[1].toUpperCase();
+    const colorPart = suffix.substring(0, sizeMatch.index).trim();
+    if (colorPart) {
+      color = colorPart;
+    }
+  }
+
+  return { style, color, size };
+}
+
+/**
  * Builds Middleware Supplier HU with a max character limit of 30.
  * Format: {order}-{color}-{ctnNum}{suffix}
  * Only shortens/abbreviates color if the total length exceeds 30 characters.
@@ -444,26 +503,30 @@ export function buildSupplierHu(
   suffix: string
 ): string {
   const ord = cleanText(orderNo);
-  const col = cleanText(color).toUpperCase() || 'CMB4';
+  const rawCol = cleanText(color).toUpperCase();
   const ctnStr = `${ctnNum}${suffix}`;
 
+  // Strip spaces from color name (e.g. WINDSOR WINE -> WINDSORWINE)
+  const colCompact = rawCol.replace(/\s+/g, '') || 'CMB4';
+
   // Try full unshortened name first
-  const fullHu = `${ord}-${col}-${ctnStr}`;
+  const fullHu = `${ord}-${colCompact}-${ctnStr}`;
   if (fullHu.length <= 30) {
     return fullHu;
   }
 
-  // If length > 30, abbreviate common words
-  let shortenedColor = col
+  // If length > 30, abbreviate common words first
+  let abbrCol = rawCol
     .replace(/\bWATER\b/g, 'WTR')
     .replace(/\bCOLOUR\b/g, 'CLR')
     .replace(/\bCOLOR\b/g, 'CLR')
     .replace(/\bFLORAL\b/g, 'FLRL')
     .replace(/\bPRINT\b/g, 'PRT')
     .replace(/\bSANDALWOOD\b/g, 'SNDLWD')
-    .replace(/\bBLOSSOM\b/g, 'BLSM');
+    .replace(/\bBLOSSOM\b/g, 'BLSM')
+    .replace(/\s+/g, '');
 
-  const huWithAbbr = `${ord}-${shortenedColor}-${ctnStr}`;
+  const huWithAbbr = `${ord}-${abbrCol}-${ctnStr}`;
   if (huWithAbbr.length <= 30) {
     return huWithAbbr;
   }
@@ -471,9 +534,9 @@ export function buildSupplierHu(
   // If still > 30, truncate color to fit within exactly 30 characters
   const fixedLen = ord.length + 1 + 1 + ctnStr.length; // `${ord}-${...}-${ctnStr}`
   const maxColorLen = Math.max(3, 30 - fixedLen);
-  shortenedColor = shortenedColor.substring(0, maxColorLen).trim();
+  abbrCol = abbrCol.substring(0, maxColorLen);
 
-  const finalHu = `${ord}-${shortenedColor}-${ctnStr}`;
+  const finalHu = `${ord}-${abbrCol}-${ctnStr}`;
   return finalHu.substring(0, 30);
 }
 
@@ -586,12 +649,13 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
   let colDesc = -1;
   let colUom = -1;
   let colClass = -1;
+  let colAlt = -1;
 
   const headers = (rawRows[headerRowIdx] || []).map((h) => cleanText(h).toLowerCase());
 
   // Pass 1: Exact matches (avoids 'alternate item number' collision)
   headers.forEach((h, idx) => {
-    if (h === 'item number' || h === 'item_number' || h === 'item no' || h === 'item') {
+    if (h === 'item number' || h === 'item_number' || h === 'item no' || h === 'item' || h === 'display_item_number' || h === 'display item number') {
       colItem = idx;
     } else if (h === 'warehouse id' || h === 'warehouse' || h === 'wh_id' || h === 'wh id') {
       colWh = idx;
@@ -599,12 +663,14 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
       colClient = idx;
     } else if (h === 'inventory type' || h === 'inventory_type' || h === 'inv type') {
       colInvType = idx;
-    } else if (h === 'description' || h === 'item description' || h === 'desc') {
+    } else if (h === 'description' || h === 'item description' || h === 'item_description' || h === 'desc') {
       colDesc = idx;
     } else if (h === 'uom' || h === 'unit' || h === 'uon') {
       colUom = idx;
     } else if (h === 'class id' || h === 'class_id' || h === 'class') {
       colClass = idx;
+    } else if (h === 'alternate_item_number' || h === 'alternate item number' || h === 'alt item number' || h === 'part no' || h === 'part_no') {
+      colAlt = idx;
     }
   });
 
@@ -646,6 +712,11 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
       if (h.includes('class')) colClass = idx;
     });
   }
+  if (colAlt === -1) {
+    headers.forEach((h, idx) => {
+      if (h.includes('alternate') || h.includes('alt_item')) colAlt = idx;
+    });
+  }
 
   // Pass 3: Positional fallbacks based on standard template
   if (colItem === -1) colItem = 2; // Column C
@@ -663,15 +734,23 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
     if (!rawItem) continue;
 
     const cleanGtin = cleanGtinString(rawItem);
+    const desc = cleanText(row[colDesc]);
+    const altItem = colAlt !== -1 ? cleanText(row[colAlt]) : '';
+    const parsed = parseStyleColorSizeFromDesc(desc);
+
     records.push({
       warehouseId: cleanText(row[colWh]) || 'NUGE',
       clientCode: cleanText(row[colClient]) || 'AMANTE',
       rawItemNumber: rawItem,
       cleanGtin,
       inventoryType: cleanText(row[colInvType]) || 'FG',
-      description: cleanText(row[colDesc]),
+      description: desc,
       uom: cleanText(row[colUom]) || 'PCS',
       classId: cleanText(row[colClass]) || 'NGCLAMANTE',
+      alternateItemNumber: altItem,
+      style: parsed.style,
+      color: parsed.color,
+      size: parsed.size,
     });
   }
 
@@ -688,7 +767,7 @@ export function parseItemsMasterReport(rawRows: any[][]): RawItemRecord[] {
  */
 export function standardizeCustomerPl(
   rawPlRows: any[][],
-  skuLookupMap: Map<string, { partNo: string; gtin: string; description: string }>,
+  skuLookupMap: Map<string, SkuLookupRecord>,
   detectedInvoice: string = 'EMRTN31226',
   itemRecordsMap?: Map<string, RawItemRecord>
 ): PlLineItem[] {
@@ -723,7 +802,7 @@ function parseAlreadyAdvPl(
   rawRows: any[][],
   invoiceNo: string,
   headerRowIdx: number = 0,
-  skuLookupMap?: Map<string, { partNo: string; gtin: string; description: string }>,
+  skuLookupMap?: Map<string, SkuLookupRecord>,
   itemRecordsMap?: Map<string, RawItemRecord>
 ): PlLineItem[] {
   const items: PlLineItem[] = [];
@@ -767,53 +846,53 @@ function parseAlreadyAdvPl(
 
     const rawPo = colPo !== -1 ? cleanText(row[colPo]) : '';
     const rawInv = colInv !== -1 ? cleanText(row[colInv]) : '';
-    const po = cleanOrderNumber(rawPo || rawInv || invoiceNo);
+    const po = cleanOrderNumber(rawPo || invoiceNo);
+    const inv = cleanOrderNumber(rawInv || invoiceNo || rawPo);
     const ctn = colCtn !== -1 ? cleanNumeric(row[colCtn]) || 1 : 1;
     let size = colSize !== -1 ? cleanText(row[colSize]) : '';
     let desc = colDesc !== -1 ? cleanText(row[colDesc]) : '';
     let color = colColor !== -1 ? cleanText(row[colColor]) : '';
     let style = colStyle !== -1 ? cleanText(row[colStyle]) : '';
-    const inv = cleanOrderNumber(rawInv || rawPo || invoiceNo);
 
-    // Enrich missing fields from itemRecordsMap (Items.xlsx) or skuLookupMap
-    if (gtin) {
-      if (itemRecordsMap && itemRecordsMap.has(gtin)) {
-        const itemRec = itemRecordsMap.get(gtin)!;
-        if (!desc) desc = itemRec.description;
+    // Enrich from skuLookupMap (GTIN or Part No)
+    const skuRec = (gtin && skuLookupMap ? skuLookupMap.get(gtin) : undefined)
+                || (part && skuLookupMap ? skuLookupMap.get(part) : undefined);
+
+    // Also check itemRecordsMap (Items.xlsx)
+    const itemRec = gtin && itemRecordsMap ? itemRecordsMap.get(gtin) : undefined;
+
+    if (skuRec) {
+      if (!part && skuRec.partNo) part = skuRec.partNo;
+      if (!gtin && skuRec.gtin) gtin = skuRec.gtin;
+      if (skuRec.description && (!desc || desc.length < skuRec.description.length)) {
+        desc = skuRec.description;
       }
-      if (skuLookupMap && skuLookupMap.has(gtin)) {
-        const skuRec = skuLookupMap.get(gtin)!;
-        if (!part) part = skuRec.partNo;
-        if (!desc) desc = skuRec.description;
+      if (!style && skuRec.style) style = skuRec.style;
+      if (!color && skuRec.color) color = skuRec.color;
+      if (!size && skuRec.size) size = skuRec.size;
+    }
+
+    if (itemRec) {
+      if (!desc && itemRec.description) desc = itemRec.description;
+      else if (itemRec.description && desc && desc.length < itemRec.description.length) {
+        desc = itemRec.description;
       }
-    } else if (part) {
-      if (skuLookupMap && skuLookupMap.has(part.toUpperCase())) {
-        const skuRec = skuLookupMap.get(part.toUpperCase())!;
-        if (!gtin) gtin = skuRec.gtin;
-        if (!desc) desc = skuRec.description;
-      }
+      if (!part && itemRec.alternateItemNumber) part = itemRec.alternateItemNumber;
+      if (!style && itemRec.style) style = itemRec.style;
+      if (!color && itemRec.color) color = itemRec.color;
+      if (!size && itemRec.size) size = itemRec.size;
     }
 
-    // Extract style from desc if available, e.g. "PPK92501(PPK92501_)"
-    if (!style && desc) {
-      const styleMatch = desc.match(/\b([A-Z0-9]{5,12})\(/);
-      if (styleMatch && styleMatch[1]) style = styleMatch[1];
-      else style = part;
-    } else if (!style) {
-      style = part;
+    // Fallback parsing from description if style, color, or size are still missing
+    if (desc && (!style || !color || !size)) {
+      const parsed = parseStyleColorSizeFromDesc(desc);
+      if (!style && parsed.style) style = parsed.style;
+      if (!color && parsed.color) color = parsed.color;
+      if (!size && parsed.size) size = parsed.size;
     }
 
-    // Extract color from desc if missing
-    if (!color && desc) {
-      const colorMatch = desc.match(/\)\s+([A-Za-z0-9_\s]+)\s+[A-Za-z0-9]+$/);
-      if (colorMatch && colorMatch[1]) color = colorMatch[1].trim();
-    }
-
-    // Extract size from desc if missing
-    if (!size && desc) {
-      const sizeMatch = desc.match(/\s+([A-Za-z0-9]{1,4})$/);
-      if (sizeMatch && sizeMatch[1]) size = sizeMatch[1].trim();
-    }
+    if (!style) style = part || 'UNKNOWN';
+    if (!color) color = 'CMB4';
 
     items.push({
       poNo: po,
@@ -827,7 +906,7 @@ function parseAlreadyAdvPl(
       qty: qty > 0 ? qty : 1, // Quantity is the piece count, NEVER the GTIN!
       partNo: part,
       description: desc,
-      gtin, // GTIN is the barcode number!
+      gtin, // GTIN is the barcode string!
       invoiceNo: inv,
       supplierHu: '',
       huId: '',
@@ -840,7 +919,7 @@ function parseAlreadyAdvPl(
 
 function parseBulkPlGrid(
   rawRows: any[][],
-  skuLookupMap: Map<string, { partNo: string; gtin: string; description: string }>,
+  skuLookupMap: Map<string, SkuLookupRecord>,
   invoiceNo: string
 ): PlLineItem[] {
   // Step 1: Find the "From" header row (VBA ADVBULK1: Set rngFrom = srcWS.Columns("A").Find(What:="From"))
@@ -965,8 +1044,8 @@ export function executeAsnPipeline(
   const clientCode = config?.clientCode || 'AMANTE';
   const whId = config?.whId || 'NUGE';
 
-  // 1. Build SKU Lookup Map (Style - Color - Size -> PartNo, GTIN, Desc)
-  const skuLookupMap = new Map<string, { partNo: string; gtin: string; description: string }>();
+  // 1. Build SKU Lookup Map (Style - Color - Size, GTIN, PartNo, ItemKey -> SkuLookupRecord)
+  const skuLookupMap = new Map<string, SkuLookupRecord>();
   if (rawSkuRows && rawSkuRows.length > 1) {
     const headers = rawSkuRows[0].map((h) => cleanText(h).toLowerCase());
     const colPart = headers.indexOf('sales part no') !== -1 ? headers.indexOf('sales part no') : 0;
@@ -986,16 +1065,15 @@ export function executeAsnPipeline(
       const style = cleanText(row[colStyle]);
       const color = cleanText(row[colColor]);
       const size = cleanText(row[colSize]);
-      const itemKey = cleanText(row[colKey]);
+      const itemKey = colKey !== -1 ? cleanText(row[colKey]) : '';
 
-      const entry = { partNo, gtin, description: desc };
+      const entry: SkuLookupRecord = { partNo, gtin, description: desc, style, color, size };
+      if (gtin) skuLookupMap.set(gtin, entry);
+      if (partNo) skuLookupMap.set(partNo, entry);
       if (itemKey) skuLookupMap.set(itemKey.toUpperCase(), entry);
       if (style && color && size) {
         skuLookupMap.set(`${style}-${color}-${size}`.toUpperCase(), entry);
         skuLookupMap.set(`${style}_${color}_${size}`.toUpperCase(), entry);
-      }
-      if (gtin) {
-        skuLookupMap.set(gtin, entry);
       }
     }
   }
@@ -1045,45 +1123,45 @@ export function executeAsnPipeline(
       const suffix = isMultiItem ? getLetterSuffix(itemIdx) : '';
       item.huId = `${huPrefix}-${ctnStr}${suffix}`;
       const colorClean = item.color ? item.color.trim() : 'CMB4';
-      const rawOrd = cleanText(item.invoiceNo || item.poNo || invoiceNo);
-      const itemOrder = cleanOrderNumber(rawOrd, clientCode);
 
       // Middleware: full supplier HU (max 30 chars, unshortened if <= 30)
-      item.supplierHu = buildSupplierHu(itemOrder, colorClean, ctnNum, suffix);
+      // SUPPLIER_HU uses the PL Order No! (e.g. T3759-WINDSORWINE-1)
+      const orderForHu = cleanOrderNumber(item.poNo || invoiceNo, clientCode);
+      item.supplierHu = buildSupplierHu(orderForHu, colorClean, ctnNum, suffix);
 
-      // Mail Share: carton + suffix only (e.g. 1A, 1B, 2A)
-      item.mailSupplierHu = `${ctnNum}${suffix}`;
+      // Mail Share: carton + suffix only (e.g. 1, 1A, 2A)
+      item.mailSupplierHu = isMultiItem ? `${ctnNum}${suffix}` : `${ctnNum}`;
     });
 
     ctnCounter++;
   });
 
-  // 5. Collect distinct Orders for ASN Master & PO_MASTER (order of appearance)
-  const distinctOrders: string[] = [];
-  const seenOrders = new Set<string>();
+  // 5. Collect distinct Invoices for ASN Master & PO_MASTER (order of appearance)
+  const distinctInvoices: string[] = [];
+  const seenInvoices = new Set<string>();
 
   plItems.forEach((item) => {
-    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
-    const ord = cleanOrderNumber(rawOrd, clientCode);
-    if (ord && !seenOrders.has(ord)) {
-      seenOrders.add(ord);
-      distinctOrders.push(ord);
+    const rawInv = cleanText(item.invoiceNo || invoiceNo);
+    const inv = cleanOrderNumber(rawInv, clientCode);
+    if (inv && !seenInvoices.has(inv)) {
+      seenInvoices.add(inv);
+      distinctInvoices.push(inv);
     }
   });
 
-  if (distinctOrders.length === 0 && invoiceNo) {
+  if (distinctInvoices.length === 0 && invoiceNo) {
     const cleanInv = cleanOrderNumber(invoiceNo, clientCode);
-    if (cleanInv) distinctOrders.push(cleanInv);
+    if (cleanInv) distinctInvoices.push(cleanInv);
   }
 
   // 5. Build ASN Master, ASN DETAIL & Mail Share ASN DETAIL Rows
   const asnMasterRows: any[][] = [ASN_MASTER_HEADERS];
-  distinctOrders.forEach((ord) => {
+  distinctInvoices.forEach((inv) => {
     const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
     asnMasterRow[3] = 'NEW';
     asnMasterRow[4] = whId;
     asnMasterRow[5] = clientCode;
-    asnMasterRow[7] = `${clientCode}-${ord}`;
+    asnMasterRow[7] = `${clientCode}-${inv}`; // DISPLAY_SPL_NUMBER uses INVOICE
     asnMasterRow[8] = clientCode;
     asnMasterRow[9] = 'O';
     asnMasterRow[11] = 46093; // Excel date serial or current date
@@ -1095,31 +1173,36 @@ export function executeAsnPipeline(
 
   plItems.forEach((item, idx) => {
     const lineNum = idx + 1;
-    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
-    const itemOrder = cleanOrderNumber(rawOrd, clientCode);
+    const inv = cleanOrderNumber(item.invoiceNo || invoiceNo, clientCode);
+    const ord = cleanOrderNumber(item.poNo || invoiceNo, clientCode);
+    const displayItemNum = item.gtin ? String(item.gtin) : item.partNo;
 
-    // 1. Middleware Upload ASN DETAIL row
+    // 1. Middleware Upload ASN DETAIL row (Matches ASN Details_20261030_133701 u.xlsx)
     const row = new Array(ASN_DETAIL_HEADERS.length).fill('');
     row[3] = 'NEW';
     row[4] = whId;
     row[5] = clientCode;
-    row[7] = `${clientCode}-${itemOrder}`;
+    row[7] = `${clientCode}-${inv}`; // DISPLAY_ASN_NUMBER uses INVOICE
     row[8] = lineNum;
-    row[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    row[10] = displayItemNum; // String format GTIN (no scientific notation)
     row[11] = 0;
     row[12] = item.huId;
-    row[13] = item.supplierHu; // Full supplier HU (max 30 chars)
+    row[13] = item.supplierHu; // Full supplier HU (e.g. T3759-WINDSORWINE-1)
     row[14] = ''; // LOT_NUMBER empty in Middleware
-    row[15] = item.qty;
+    row[15] = item.qty; // QUANTITY
     row[16] = lineNum;
-    row[18] = `${clientCode}-${itemOrder}`;
-    row[19] = item.partNo; // GEN_ATTRIBUTE_VALUE1 is Part No in Middleware
-    row[20] = item.size;
-    row[21] = item.style;
-    row[22] = 'NA';
-    row[23] = 'NA';
-    row[24] = item.partNo;
-    row[25] = 1;
+    row[18] = `${clientCode}-${inv}`; // DISPLY_PO_NUMBER uses INVOICE
+    row[19] = item.partNo; // GEN_ATTRIBUTE_VALUE1 = Part No
+    row[20] = item.size;   // GEN_ATTRIBUTE_VALUE2 = Size (e.g. 32B)
+    row[21] = item.style;  // GEN_ATTRIBUTE_VALUE3 = Style (e.g. BRA123401)
+    row[22] = 'NA';        // GEN_ATTRIBUTE_VALUE4 = NA
+    row[23] = 'NA';        // GEN_ATTRIBUTE_VALUE5 = NA
+    row[24] = item.partNo; // GEN_ATTRIBUTE_VALUE6 = Part No
+    row[25] = 1;           // GEN_ATTRIBUTE_VALUE7 = 1
+    row[26] = 'NA';        // GEN_ATTRIBUTE_VALUE8 = NA
+    row[27] = 'NA';        // GEN_ATTRIBUTE_VALUE9 = NA
+    row[28] = 'NA';        // GEN_ATTRIBUTE_VALUE10 = NA
+    row[29] = 'NA';        // GEN_ATTRIBUTE_VALUE11 = NA
     row[30] = 'N';
     row[31] = 'PCS';
     row[32] = 'CTN';
@@ -1127,28 +1210,32 @@ export function executeAsnPipeline(
     row[34] = item.cbmFactor;
     asnDetailRows.push(row);
 
-    // 2. Mail Share ASN DETAIL row (Matches reference file & user Image 1)
+    // 2. Mail Share ASN DETAIL row (Matches ASN_DETAIL_20261030_133706 m.xlsx)
     const mailRow = new Array(ASN_DETAIL_HEADERS.length).fill('');
     mailRow[3] = 'NEW';
     mailRow[4] = whId;
     mailRow[5] = clientCode;
-    mailRow[7] = `${clientCode}-${itemOrder}`;
+    mailRow[7] = `${clientCode}-${inv}`; // DISPLAY_ASN_NUMBER uses INVOICE
     mailRow[8] = lineNum;
-    mailRow[10] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    mailRow[10] = displayItemNum;
     mailRow[11] = 0;
     mailRow[12] = item.huId;
-    mailRow[13] = item.mailSupplierHu || `${item.ctnNo}`; // SUPPLIER_HU is Carton+Suffix (e.g. 1A, 2A)
-    mailRow[14] = itemOrder; // LOT_NUMBER has the Order Number (e.g. EMRTN31226)
-    mailRow[15] = item.qty;
+    mailRow[13] = item.mailSupplierHu || `${item.ctnNo}`; // SUPPLIER_HU is Carton+Suffix (e.g. 1, 1A)
+    mailRow[14] = ord; // LOT_NUMBER has the Order Number (e.g. T3759)
+    mailRow[15] = item.qty; // QUANTITY
     mailRow[16] = lineNum;
-    mailRow[18] = `${clientCode}-${itemOrder}`;
-    mailRow[19] = item.color || 'CMB4'; // GEN_ATTRIBUTE_VALUE1 is Color (e.g. CMB4, SANDALWOOD, etc.)
-    mailRow[20] = item.size;
-    mailRow[21] = item.style;
-    mailRow[22] = 'NA';
-    mailRow[23] = 'NA';
-    mailRow[24] = item.partNo;
-    mailRow[25] = 1;
+    mailRow[18] = `${clientCode}-${inv}`; // DISPLY_PO_NUMBER uses INVOICE
+    mailRow[19] = item.color || 'CMB4'; // GEN_ATTRIBUTE_VALUE1 is Color (WINDSOR WINE)
+    mailRow[20] = item.size;   // GEN_ATTRIBUTE_VALUE2 is Size (32B)
+    mailRow[21] = item.style;  // GEN_ATTRIBUTE_VALUE3 is Style (BRA123401)
+    mailRow[22] = 'NA';        // GEN_ATTRIBUTE_VALUE4 = NA
+    mailRow[23] = 'NA';        // GEN_ATTRIBUTE_VALUE5 = NA
+    mailRow[24] = item.partNo; // GEN_ATTRIBUTE_VALUE6 = Part No
+    mailRow[25] = 1;           // GEN_ATTRIBUTE_VALUE7 = 1
+    mailRow[26] = 'NA';        // GEN_ATTRIBUTE_VALUE8 = NA
+    mailRow[27] = 'NA';        // GEN_ATTRIBUTE_VALUE9 = NA
+    mailRow[28] = 'NA';        // GEN_ATTRIBUTE_VALUE10 = NA
+    mailRow[29] = 'NA';        // GEN_ATTRIBUTE_VALUE11 = NA
     mailRow[30] = 'N';
     mailRow[31] = 'PCS';
     mailRow[32] = 'CTN';
@@ -1157,14 +1244,14 @@ export function executeAsnPipeline(
     asnMailDetailRows.push(mailRow);
   });
 
-  // 6. Build PO_MASTER & PO_DETAILS Rows
+  // 6. Build PO_MASTER & PO_DETAILS Rows (Matches Inbound Orders_20261030_133701 u.xlsx)
   const poMasterRows: any[][] = [PO_MASTER_HEADERS];
-  distinctOrders.forEach((ord) => {
+  distinctInvoices.forEach((inv) => {
     const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill('');
     poMasterRow[3] = 'NEW';
     poMasterRow[4] = whId;
     poMasterRow[5] = clientCode;
-    poMasterRow[7] = `${clientCode}-${ord}`;
+    poMasterRow[7] = `${clientCode}-${inv}`; // DISPLAY_PO_NUMBER uses INVOICE
     poMasterRow[8] = 'Purchase Orders';
     poMasterRow[9] = clientCode;
     poMasterRow[10] = 'O';
@@ -1175,25 +1262,30 @@ export function executeAsnPipeline(
   const poDetailRows: any[][] = [PO_DETAILS_HEADERS];
   plItems.forEach((item, idx) => {
     const lineNum = idx + 1;
-    const rawOrd = cleanText(item.poNo || item.invoiceNo || invoiceNo);
-    const itemOrder = cleanOrderNumber(rawOrd, clientCode);
+    const inv = cleanOrderNumber(item.invoiceNo || invoiceNo, clientCode);
+    const displayItemNum = item.gtin ? String(item.gtin) : item.partNo;
+
     const row = new Array(PO_DETAILS_HEADERS.length).fill('');
     row[4] = 'NEW';
     row[5] = whId;
     row[6] = clientCode;
-    row[8] = `${clientCode}-${itemOrder}`;
+    row[8] = `${clientCode}-${inv}`; // DISPLY_PO_NUMBER uses INVOICE
     row[9] = lineNum;
-    row[11] = item.gtin ? Number(item.gtin) || item.gtin : item.partNo;
+    row[11] = displayItemNum; // String format GTIN (no scientific notation)
     row[12] = 0;
-    row[13] = item.qty;
+    row[13] = item.qty; // QUANTITY
     row[17] = 'PCS';
-    row[24] = item.partNo;
-    row[25] = item.size;
-    row[26] = item.style;
-    row[27] = 'NA';
-    row[28] = 'NA';
-    row[29] = item.partNo;
-    row[30] = 1;
+    row[24] = item.partNo; // GEN_ATTRIBUTE_VALUE1 = Part No
+    row[25] = item.size;   // GEN_ATTRIBUTE_VALUE2 = Size (32B)
+    row[26] = item.style;  // GEN_ATTRIBUTE_VALUE3 = Style (BRA123401)
+    row[27] = 'NA';        // GEN_ATTRIBUTE_VALUE4 = NA
+    row[28] = 'NA';        // GEN_ATTRIBUTE_VALUE5 = NA
+    row[29] = item.partNo; // GEN_ATTRIBUTE_VALUE6 = Part No
+    row[30] = 1;           // GEN_ATTRIBUTE_VALUE7 = 1
+    row[31] = 'NA';        // GEN_ATTRIBUTE_VALUE8 = NA
+    row[32] = 'NA';        // GEN_ATTRIBUTE_VALUE9 = NA
+    row[33] = 'NA';        // GEN_ATTRIBUTE_VALUE10 = NA
+    row[34] = 'NA';        // GEN_ATTRIBUTE_VALUE11 = NA
     poDetailRows.push(row);
   });
 
@@ -1209,7 +1301,9 @@ export function executeAsnPipeline(
 
   distinctGtins.forEach((gtin) => {
     const matchedItem = itemRecordsMap.get(gtin);
+    const skuRec = skuLookupMap.get(gtin);
     const desc =
+      skuRec?.description ||
       matchedItem?.description ||
       plItems.find((it) => it.gtin === gtin)?.description ||
       '';
@@ -1219,7 +1313,7 @@ export function executeAsnPipeline(
     smRow[3] = 'NEW';
     smRow[4] = matchedItem?.warehouseId || whId;
     smRow[5] = matchedItem?.clientCode || clientCode;
-    smRow[7] = Number(gtin) || gtin;
+    smRow[7] = String(gtin); // Full string barcode
     smRow[8] = desc;
     smRow[9] = matchedItem?.uom || 'PCS';
     smRow[10] = matchedItem?.inventoryType || 'FG';
@@ -1243,7 +1337,7 @@ export function executeAsnPipeline(
     // SKU UOM row (67 columns)
     const suRow = new Array(SKU_UOM_HEADERS.length).fill('');
     suRow[4] = 'NEW';
-    suRow[6] = Number(gtin) || gtin;
+    suRow[6] = String(gtin); // Full string barcode
     suRow[7] = matchedItem?.warehouseId || whId;
     suRow[8] = matchedItem?.clientCode || clientCode;
     suRow[9] = matchedItem?.uom || 'PCS';
@@ -1278,7 +1372,7 @@ export function executeAsnPipeline(
     poDetailRows,
     skuMasterRows,
     skuUomRows,
-    distinctOrders,
+    distinctOrders: distinctInvoices,
     kpis: {
       totalPieces,
       totalCartons,
@@ -1287,7 +1381,7 @@ export function executeAsnPipeline(
       uniqueSkus: distinctGtins.size,
       newItemMasterCount: distinctGtins.size,
     },
-    invoiceNumber: distinctOrders.length > 0 ? distinctOrders.join('_') : invoiceNo,
+    invoiceNumber: distinctInvoices.length > 0 ? distinctInvoices.join('_') : invoiceNo,
     timestamp: formatTimestamp(),
   };
 }
@@ -1306,7 +1400,15 @@ export async function exportAsnDetailsWorkbook(result: AsnProcessResult): Promis
 
   // Sheet 2: ASN DETAIL
   const wsDetail = wb.addWorksheet('ASN DETAIL');
-  result.asnDetailRows.forEach((r) => wsDetail.addRow(r));
+  result.asnDetailRows.forEach((r, rowIdx) => {
+    const row = wsDetail.addRow(r);
+    if (rowIdx > 0) {
+      row.getCell(11).numFmt = '@'; // Col K: DISPLAY_ITEM_NUMBER as text
+      row.getCell(16).numFmt = '0.00'; // Col P: QUANTITY with two decimals
+    }
+  });
+  wsDetail.getColumn(11).numFmt = '@';
+  wsDetail.getColumn(16).numFmt = '0.00';
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], {
@@ -1324,7 +1426,15 @@ export async function exportInboundOrdersWorkbook(result: AsnProcessResult): Pro
 
   // Sheet 2: PO_DETAILS
   const wsDetail = wb.addWorksheet('PO_DETAILS');
-  result.poDetailRows.forEach((r) => wsDetail.addRow(r));
+  result.poDetailRows.forEach((r, rowIdx) => {
+    const row = wsDetail.addRow(r);
+    if (rowIdx > 0) {
+      row.getCell(12).numFmt = '@'; // Col L: DISPLAY_ITEM_NUMBER as text
+      row.getCell(14).numFmt = '0.00'; // Col N: QUANTITY with two decimals
+    }
+  });
+  wsDetail.getColumn(12).numFmt = '@';
+  wsDetail.getColumn(14).numFmt = '0.00';
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], {
@@ -1338,11 +1448,23 @@ export async function exportItemMasterWorkbook(result: AsnProcessResult): Promis
 
   // Sheet 1: SKU Master (63 cols)
   const wsMaster = wb.addWorksheet('SKU Master');
-  result.skuMasterRows.forEach((r) => wsMaster.addRow(r));
+  result.skuMasterRows.forEach((r, rowIdx) => {
+    const row = wsMaster.addRow(r);
+    if (rowIdx > 0) {
+      row.getCell(8).numFmt = '@'; // Col H: DISPLAY_ITEM_NUMBER as text
+    }
+  });
+  wsMaster.getColumn(8).numFmt = '@';
 
   // Sheet 2: SKU UOM (67 cols)
   const wsUom = wb.addWorksheet('SKU UOM');
-  result.skuUomRows.forEach((r) => wsUom.addRow(r));
+  result.skuUomRows.forEach((r, rowIdx) => {
+    const row = wsUom.addRow(r);
+    if (rowIdx > 0) {
+      row.getCell(7).numFmt = '@'; // Col G: DISPLAY_ITEM_NUMBER as text
+    }
+  });
+  wsUom.getColumn(7).numFmt = '@';
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], {
@@ -1385,7 +1507,15 @@ export async function exportMailShareAsnWorkbook(result: AsnProcessResult): Prom
 
   const wsDetail = wb.addWorksheet('ASN DETAIL');
   const detailRows = result.asnMailDetailRows || result.asnDetailRows;
-  detailRows.forEach((r) => wsDetail.addRow(r));
+  detailRows.forEach((r, rowIdx) => {
+    const row = wsDetail.addRow(r);
+    if (rowIdx > 0) {
+      row.getCell(11).numFmt = '@'; // Col K: DISPLAY_ITEM_NUMBER as text
+      row.getCell(16).numFmt = '0.00'; // Col P: QUANTITY with two decimals
+    }
+  });
+  wsDetail.getColumn(11).numFmt = '@';
+  wsDetail.getColumn(16).numFmt = '0.00';
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], {

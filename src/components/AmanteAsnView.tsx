@@ -1330,7 +1330,7 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                       <td className="py-2 px-3 font-sans truncate max-w-xs">{item.description}</td>
                       <td className="py-2 px-3">{item.partNo}</td>
                       <td className="py-2 px-3 text-center font-bold text-amber-400">{item.size}</td>
-                      <td className="py-2 px-3 text-right font-bold text-emerald-400">{item.qty}</td>
+                      <td className="py-2 px-3 text-right font-bold text-emerald-400">{typeof item.qty === 'number' ? item.qty.toFixed(2) : item.qty}</td>
                       <td className="py-2 px-3 font-mono text-purple-400">{item.gtin}</td>
                       <td className="py-2 px-3">{item.invoiceNo}</td>
                       <td className="py-2 px-3 font-mono text-cyan-400">{item.huId}</td>
@@ -1408,11 +1408,16 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                               : 'bg-slate-50/50'
                           }
                         >
-                          {r.map((c, cIdx) => (
-                            <td key={cIdx} className="py-1.5 px-3">
-                              {String(c ?? '')}
-                            </td>
-                          ))}
+                          {r.map((c, cIdx) => {
+                            const header = String((pagedRows as any[][])[0]?.[cIdx] || '').toUpperCase();
+                            const isQtyCol = header === 'QUANTITY' || header === 'S_QTY';
+                            const val = isQtyCol && typeof c === 'number' ? c.toFixed(2) : String(c ?? '');
+                            return (
+                              <td key={cIdx} className="py-1.5 px-3">
+                                {val}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
