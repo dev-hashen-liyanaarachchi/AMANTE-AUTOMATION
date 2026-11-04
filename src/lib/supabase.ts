@@ -816,6 +816,178 @@ export async function deleteCustomerModuleFromDatabase(id: string): Promise<void
 }
 
 // ============================================================================
+// ASN HU ID Sequence Management (Daily Persistent Sequence per Client & Date)
+// ============================================================================
+
+export interface AsnHuSequenceRecord {
+  id: string; // e.g. "AMANTE_NUGE"
+  customer_code: string;
+  wh_id: string;
+  date_str: string; // "03112026"
+  prefix: string; // "AMNT03112026"
+  last_carton_no: number; // e.g. 119
+  last_huid: string; // "AMNT03112026-119"
+  updated_at?: string;
+}
+
+export function getTodayDateStr(d: Date = new Date()): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}${mm}${yyyy}`;
+}
+
+export function getTodayHuPrefix(d: Date = new Date()): string {
+  return `AMNT${getTodayDateStr(d)}`;
+}
+
+const LOCAL_STORAGE_HUID_SEQ_KEY = 'AMANTE_ASN_HUID_SEQUENCE';
+
+/**
+ * Fetches the next starting carton number and HU ID prefix from Supabase / Local DB.
+ * If today is a new date, it automatically resets to carton 1 and updates the prefix.
+ * If on the same date, it continues from last_carton_no + 1 (e.g. 119 -> 120).
+ */
+export async function fetchAsnHuSequence(
+  customerCode: string = 'AMANTE',
+  whId: string = 'NUGE'
+): Promise<{
+  nextStartingCarton: number;
+  prefix: string;
+  lastCartonNo: number;
+  lastHuid: string;
+  isNewDay: boolean;
+  source: 'supabase' | 'local';
+}> {
+  const todayDateStr = getTodayDateStr();
+  const todayPrefix = `AMNT${todayDateStr}`;
+  const seqId = `${customerCode.toUpperCase()}_${whId.toUpperCase()}`;
+
+  // 1. Try Supabase first
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('asn_huid_sequences')
+        .select('*')
+        .eq('id', seqId)
+        .maybeSingle();
+
+      if (!error && data) {
+        if (data.date_str === todayDateStr) {
+          const lastCtn = Number(data.last_carton_no) || 0;
+          return {
+            nextStartingCarton: lastCtn > 0 ? lastCtn + 1 : 1,
+            prefix: data.prefix || todayPrefix,
+            lastCartonNo: lastCtn,
+            lastHuid: data.last_huid || '',
+            isNewDay: false,
+            source: 'supabase',
+          };
+        } else {
+          // Date changed! Reset sequence to 1 for the new day
+          return {
+            nextStartingCarton: 1,
+            prefix: todayPrefix,
+            lastCartonNo: 0,
+            lastHuid: '',
+            isNewDay: true,
+            source: 'supabase',
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Supabase fetchAsnHuSequence failed, using local fallback:', err);
+    }
+  }
+
+  // 2. Local Storage fallback
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_HUID_SEQ_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.date_str === todayDateStr) {
+        const lastCtn = Number(parsed.last_carton_no) || 0;
+        return {
+          nextStartingCarton: lastCtn > 0 ? lastCtn + 1 : 1,
+          prefix: parsed.prefix || todayPrefix,
+          lastCartonNo: lastCtn,
+          lastHuid: parsed.last_huid || '',
+          isNewDay: false,
+          source: 'local',
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('LocalStorage error in fetchAsnHuSequence:', err);
+  }
+
+  // Default: start at 1 for today
+  return {
+    nextStartingCarton: 1,
+    prefix: todayPrefix,
+    lastCartonNo: 0,
+    lastHuid: '',
+    isNewDay: true,
+    source: 'local',
+  };
+}
+
+/**
+ * Saves the latest sequence after generating an ASN.
+ * Next batch on the same day will automatically start from lastCartonNo + 1.
+ */
+export async function saveAsnHuSequence(
+  customerCode: string = 'AMANTE',
+  whId: string = 'NUGE',
+  lastCartonNo: number,
+  lastHuid: string,
+  customPrefix?: string
+): Promise<void> {
+  const todayDateStr = getTodayDateStr();
+  const prefix = customPrefix || `AMNT${todayDateStr}`;
+  const seqId = `${customerCode.toUpperCase()}_${whId.toUpperCase()}`;
+
+  const payload: AsnHuSequenceRecord = {
+    id: seqId,
+    customer_code: customerCode.toUpperCase(),
+    wh_id: whId.toUpperCase(),
+    date_str: todayDateStr,
+    prefix,
+    last_carton_no: lastCartonNo,
+    last_huid: lastHuid,
+    updated_at: new Date().toISOString(),
+  };
+
+  // Always update local storage first
+  try {
+    localStorage.setItem(LOCAL_STORAGE_HUID_SEQ_KEY, JSON.stringify(payload));
+  } catch (err) {
+    console.warn('Failed saving to localStorage:', err);
+  }
+
+  // Sync to Supabase
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      await supabase.from('asn_huid_sequences').upsert(payload);
+    } catch (err) {
+      console.warn('Failed syncing asn_huid_sequences to Supabase:', err);
+    }
+  }
+}
+
+/**
+ * Reset today's sequence back to carton 01
+ */
+export async function resetAsnHuSequence(
+  customerCode: string = 'AMANTE',
+  whId: string = 'NUGE'
+): Promise<void> {
+  await saveAsnHuSequence(customerCode, whId, 0, '', `AMNT${getTodayDateStr()}`);
+}
+
+// ============================================================================
 // Complete Supabase SQL Schema (Tables, Views, Seed Data & Full Grants)
 // ============================================================================
 
@@ -1020,10 +1192,64 @@ WHERE id IN ('citypak-sync', 'style-wise-reconciliation', 'daraz-asn');
 
 
 -- ==============================================================================
--- 8. GRANT FULL PERMISSIONS TO API ROLES
+-- 8. ASN HU ID SEQUENCES TABLE (Daily persistent carton & HU ID sequence tracking)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.asn_huid_sequences (
+  id TEXT PRIMARY KEY,                           -- e.g. 'AMANTE_NUGE'
+  customer_code TEXT NOT NULL DEFAULT 'AMANTE',
+  wh_id TEXT NOT NULL DEFAULT 'NUGE',
+  date_str TEXT NOT NULL,                        -- e.g. '03112026' (DDMMYYYY)
+  prefix TEXT NOT NULL,                          -- e.g. 'AMNT03112026'
+  last_carton_no INTEGER NOT NULL DEFAULT 0,    -- e.g. 119
+  last_huid TEXT DEFAULT '',                     -- e.g. 'AMNT03112026-119'
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.asn_huid_sequences ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow full access to asn_huid_sequences" ON public.asn_huid_sequences;
+CREATE POLICY "Allow full access to asn_huid_sequences" ON public.asn_huid_sequences
+  FOR ALL USING (true) WITH CHECK (true);
+
+-- Seed Initial Sequence for AMANTE
+INSERT INTO public.asn_huid_sequences (id, customer_code, wh_id, date_str, prefix, last_carton_no, last_huid)
+VALUES ('AMANTE_NUGE', 'AMANTE', 'NUGE', TO_CHAR(CURRENT_DATE, 'DDMMYYYY'), 'AMNT' || TO_CHAR(CURRENT_DATE, 'DDMMYYYY'), 0, '')
+ON CONFLICT (id) DO NOTHING;
+
+
+-- ==============================================================================
+-- 9. GRANT FULL PERMISSIONS TO API ROLES
 -- ==============================================================================
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
+`;
+
+export const ASN_HUID_SEQUENCE_SQL = `-- ==============================================================================
+-- ASN HU ID SEQUENCE TRACKING TABLE FOR SUPABASE
+-- Run this in Supabase -> SQL Editor -> New Query -> Run
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS public.asn_huid_sequences (
+  id TEXT PRIMARY KEY,                           -- e.g. 'AMANTE_NUGE'
+  customer_code TEXT NOT NULL DEFAULT 'AMANTE',
+  wh_id TEXT NOT NULL DEFAULT 'NUGE',
+  date_str TEXT NOT NULL,                        -- e.g. '03112026' (DDMMYYYY)
+  prefix TEXT NOT NULL,                          -- e.g. 'AMNT03112026'
+  last_carton_no INTEGER NOT NULL DEFAULT 0,    -- e.g. 119
+  last_huid TEXT DEFAULT '',                     -- e.g. 'AMNT03112026-119'
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.asn_huid_sequences ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow full access to asn_huid_sequences" ON public.asn_huid_sequences;
+CREATE POLICY "Allow full access to asn_huid_sequences" ON public.asn_huid_sequences
+  FOR ALL USING (true) WITH CHECK (true);
+
+-- Seed Initial Sequence for AMANTE
+INSERT INTO public.asn_huid_sequences (id, customer_code, wh_id, date_str, prefix, last_carton_no, last_huid)
+VALUES ('AMANTE_NUGE', 'AMANTE', 'NUGE', TO_CHAR(CURRENT_DATE, 'DDMMYYYY'), 'AMNT' || TO_CHAR(CURRENT_DATE, 'DDMMYYYY'), 0, '')
+ON CONFLICT (id) DO NOTHING;
+
+GRANT ALL ON public.asn_huid_sequences TO anon, authenticated, service_role;
 `;

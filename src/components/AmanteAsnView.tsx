@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   FileSpreadsheet,
   Upload,
@@ -23,6 +23,9 @@ import {
   Database,
   ArrowRight,
   Sparkles,
+  RotateCcw,
+  Code,
+  X,
 } from 'lucide-react';
 import {
   AsnConfig,
@@ -37,6 +40,7 @@ import {
   SKU_UOM_HEADERS,
   ADV_PL_HEADERS,
   getDefaultHuIdPrefix,
+  cleanOrderNumber,
   parseExcelTo2D,
   parseItemsMasterReport,
   executeAsnPipeline,
@@ -48,6 +52,12 @@ import {
   exportCompleteAsnZip,
   copyAsnEmailTable,
 } from '../lib/amanteAsnEngine';
+import {
+  fetchAsnHuSequence,
+  saveAsnHuSequence,
+  resetAsnHuSequence,
+  ASN_HUID_SEQUENCE_SQL,
+} from '../lib/supabase';
 
 interface AmanteAsnViewProps {
   isDark: boolean;
@@ -89,6 +99,58 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
     inventoryType: 'FG',
     classId: 'NGCLAMANTE',
   });
+
+  // --------------------------------------------------------------------------
+  // Persistent HU ID Sequence State (Cloud DB & Local Storage)
+  // --------------------------------------------------------------------------
+  const [huSeqInfo, setHuSeqInfo] = useState<{
+    lastCartonNo: number;
+    lastHuid: string;
+    isNewDay: boolean;
+    source: 'supabase' | 'local';
+    loading: boolean;
+  }>({
+    lastCartonNo: 0,
+    lastHuid: '',
+    isNewDay: true,
+    source: 'local',
+    loading: true,
+  });
+
+  const [showSqlModal, setShowSqlModal] = useState<boolean>(false);
+  const [sqlCopied, setSqlCopied] = useState<boolean>(false);
+
+  // Load persistent daily sequence from Supabase / Local DB
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      try {
+        const seq = await fetchAsnHuSequence(config.clientCode, config.whId);
+        if (isMounted) {
+          setConfig(prev => ({
+            ...prev,
+            startingCtnNumber: seq.nextStartingCarton,
+            huIdPrefix: seq.prefix,
+          }));
+          setHuSeqInfo({
+            lastCartonNo: seq.lastCartonNo,
+            lastHuid: seq.lastHuid,
+            isNewDay: seq.isNewDay,
+            source: seq.source,
+            loading: false,
+          });
+        }
+      } catch (err) {
+        console.warn('Error loading ASN sequence:', err);
+        if (isMounted) {
+          setHuSeqInfo(prev => ({ ...prev, loading: false }));
+        }
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+  }, [config.clientCode, config.whId]);
 
   // --------------------------------------------------------------------------
   // File & Raw Data States
@@ -159,10 +221,54 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
       }
       setPlDetectedType(type);
 
-      // Auto-detect invoice number if present
-      const invoiceMatch = headerStr.match(/INV(?:OICE)?[:\s\-#]*([A-Z0-9\-_]+)/i);
-      if (invoiceMatch && invoiceMatch[1] && invoiceMatch[1].length > 3) {
-        setConfig(prev => ({ ...prev, invoiceNumber: invoiceMatch[1].toUpperCase() }));
+      // Robust Auto-detect of Invoice Number (Never confuse with Order No / PO No)
+      let detectedInvoice = '';
+
+      // 1. Column header search (e.g. INVOICE, INVOICE NO, INV)
+      for (let r = 0; r < Math.min(rows.length, 5); r++) {
+        const row = rows[r] || [];
+        const invColIdx = row.findIndex((c: any) => {
+          const s = String(c || '').trim().toLowerCase();
+          return s === 'invoice' || s === 'invoice no' || s === 'invoice_no' || s === 'inv' || s === 'inv no';
+        });
+        if (invColIdx !== -1) {
+          for (let dr = r + 1; dr < Math.min(rows.length, r + 25); dr++) {
+            const val = String(rows[dr]?.[invColIdx] || '').trim();
+            if (val && val.length >= 3 && val.toUpperCase() !== 'TOTAL') {
+              detectedInvoice = val.toUpperCase();
+              break;
+            }
+          }
+          if (detectedInvoice) break;
+        }
+      }
+
+      // 2. File name search (e.g. AMANTE-VAT-01144 or VAT-01144)
+      if (!detectedInvoice) {
+        const fnMatch = file.name.match(/(?:VAT|EMRTN|INV|INVOICE)[-_]?([0-9A-Z]+)/i);
+        if (fnMatch) {
+          detectedInvoice = fnMatch[0].toUpperCase();
+        }
+      }
+
+      // 3. Fallback: Cell match across first rows
+      if (!detectedInvoice) {
+        for (let r = 0; r < Math.min(rows.length, 10); r++) {
+          for (let c = 0; c < (rows[r] || []).length; c++) {
+            const cellVal = String(rows[r][c] || '').trim();
+            const m = cellVal.match(/^(?:INV(?:OICE)?[:\s\-#]*)([A-Z0-9\-_]{3,})$/i);
+            if (m && m[1] && m[1].toUpperCase() !== 'NO' && m[1].toUpperCase() !== 'NUMBER') {
+              detectedInvoice = m[1].toUpperCase();
+              break;
+            }
+          }
+          if (detectedInvoice) break;
+        }
+      }
+
+      if (detectedInvoice) {
+        const cleanInv = cleanOrderNumber(detectedInvoice, 'AMANTE');
+        setConfig(prev => ({ ...prev, invoiceNumber: cleanInv }));
       }
 
       notify('success', `Loaded Packing List "${file.name}" with ${rows.length.toLocaleString()} rows (${type} format).`);
@@ -223,15 +329,44 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
     setIsProcessing(true);
 
     // Give DOM time to update spinner state
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
         const result = executeAsnPipeline(plRawRows, activeMasterSku, itemsRecords, config);
         setProcessedResult(result);
         setPage(1);
-        notify(
-          'success',
-          `ASN Pipeline complete! Generated ${result.kpis.totalCartons.toLocaleString()} Cartons, ${result.kpis.totalPieces.toLocaleString()} Pcs, and ${result.kpis.newItemMasterCount.toLocaleString()} Item Master records.`
-        );
+
+        // Compute highest carton number generated and last HU ID
+        if (result.advPlRows && result.advPlRows.length > 0) {
+          const maxCtn = Math.max(...result.advPlRows.map(r => r.ctnNo));
+          const lastHu = result.advPlRows[result.advPlRows.length - 1]?.huId || '';
+
+          // Persist to Supabase and Local Storage for next batch
+          await saveAsnHuSequence(config.clientCode, config.whId, maxCtn, lastHu, config.huIdPrefix);
+
+          setHuSeqInfo({
+            lastCartonNo: maxCtn,
+            lastHuid: lastHu,
+            isNewDay: false,
+            source: 'supabase',
+            loading: false,
+          });
+
+          // Prepare next starting carton for subsequent run on the same day
+          setConfig(prev => ({
+            ...prev,
+            startingCtnNumber: maxCtn + 1,
+          }));
+
+          notify(
+            'success',
+            `ASN Pipeline complete! Next batch will auto-start at Carton #${maxCtn + 1} (${config.huIdPrefix}-${String(maxCtn + 1).padStart(2, '0')}).`
+          );
+        } else {
+          notify(
+            'success',
+            `ASN Pipeline complete! Generated ${result.kpis.totalCartons.toLocaleString()} Cartons, ${result.kpis.totalPieces.toLocaleString()} Pcs.`
+          );
+        }
       } catch (err: any) {
         console.error('Pipeline execution error:', err);
         notify('error', `Processing Error: ${err.message || err}`);
@@ -239,6 +374,22 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
         setIsProcessing(false);
       }
     }, 60);
+  };
+
+  // Reset Sequence to 01
+  const handleResetSequence = async () => {
+    if (window.confirm('Reset carton sequence back to #01 for today? Next ASN will start at 01.')) {
+      await resetAsnHuSequence(config.clientCode, config.whId);
+      setConfig(prev => ({ ...prev, startingCtnNumber: 1 }));
+      setHuSeqInfo({
+        lastCartonNo: 0,
+        lastHuid: '',
+        isNewDay: true,
+        source: 'supabase',
+        loading: false,
+      });
+      notify('info', 'Carton sequence has been reset to #01.');
+    }
   };
 
   // Reset All
@@ -578,11 +729,80 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
           isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200/90 shadow-sm'
         }`}
       >
-        <div className="flex items-center gap-2 mb-3">
-          <Sparkles className="w-4 h-4 text-indigo-400" />
-          <h2 className={`text-xs font-black tracking-wider uppercase ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-            Generation Parameters & Sequence Settings
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-indigo-400" />
+            <h2 className={`text-xs font-black tracking-wider uppercase ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+              Generation Parameters & Daily Sequence Settings
+            </h2>
+          </div>
+
+          {/* Sequence Tracker Status & Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            {huSeqInfo.loading ? (
+              <span className="text-[11px] px-2.5 py-1 rounded-xl bg-slate-800 text-slate-400 border border-slate-700 animate-pulse">
+                Checking Sequence...
+              </span>
+            ) : (
+              <div
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs border font-medium ${
+                  isDark
+                    ? 'bg-slate-950 border-slate-800 text-slate-300'
+                    : 'bg-slate-100 border-slate-200 text-slate-700'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                {huSeqInfo.lastCartonNo > 0 ? (
+                  <span>
+                    Last: <strong className="text-emerald-400">#{huSeqInfo.lastCartonNo}</strong>{' '}
+                    <span className="font-mono text-[11px] text-slate-400">({huSeqInfo.lastHuid || `${config.huIdPrefix}-${String(huSeqInfo.lastCartonNo).padStart(2, '0')}`})</span>
+                    {' '}➔ Next: <strong className="text-indigo-400">#{config.startingCtnNumber}</strong>
+                  </span>
+                ) : (
+                  <span>
+                    New Day: Starts at <strong className="text-indigo-400">#{config.startingCtnNumber}</strong>{' '}
+                    <span className="font-mono text-[11px] text-slate-400">({config.huIdPrefix}-01)</span>
+                  </span>
+                )}
+                <span
+                  className={`ml-1 text-[10px] px-1.5 py-0.5 rounded-md font-mono ${
+                    huSeqInfo.source === 'supabase'
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                      : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                  }`}
+                  title={huSeqInfo.source === 'supabase' ? 'Synced with Supabase Cloud DB' : 'Stored in browser LocalStorage'}
+                >
+                  {huSeqInfo.source === 'supabase' ? 'Cloud Synced' : 'Local'}
+                </span>
+              </div>
+            )}
+
+            <button
+              onClick={handleResetSequence}
+              title="Reset daily sequence back to carton #01"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border transition-colors ${
+                isDark
+                  ? 'border-slate-800 hover:border-amber-500/40 hover:bg-amber-950/20 text-slate-400 hover:text-amber-300'
+                  : 'border-slate-200 hover:border-amber-300 hover:bg-amber-50 text-slate-600 hover:text-amber-700'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset #01
+            </button>
+
+            <button
+              onClick={() => setShowSqlModal(true)}
+              title="View & copy Supabase SQL query"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border transition-colors ${
+                isDark
+                  ? 'border-slate-800 hover:border-indigo-500/40 hover:bg-indigo-950/20 text-indigo-400 hover:text-indigo-300'
+                  : 'border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-indigo-600 hover:text-indigo-700'
+              }`}
+            >
+              <Code className="w-3.5 h-3.5" />
+              Supabase SQL
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -1456,6 +1676,85 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* -------------------------------------------------------------------- */}
+      {/* Supabase SQL Schema Modal */}
+      {/* -------------------------------------------------------------------- */}
+      {showSqlModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div
+            className={`w-full max-w-2xl rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[85vh] ${
+              isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-center justify-between p-5 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black tracking-wide">Supabase HU Sequence Table SQL</h3>
+                  <p className="text-xs text-slate-400">Run this SQL in Supabase SQL Editor once to sync daily carton sequence across all users.</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowSqlModal(false)}
+                className="p-2 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 flex-1 overflow-y-auto">
+              <div className="relative">
+                <pre
+                  className={`p-4 rounded-2xl text-xs font-mono overflow-x-auto leading-relaxed border ${
+                    isDark ? 'bg-slate-950 border-slate-800 text-emerald-400' : 'bg-slate-900 border-slate-800 text-emerald-300'
+                  }`}
+                >
+                  {ASN_HUID_SEQUENCE_SQL}
+                </pre>
+              </div>
+            </div>
+
+            <div
+              className={`p-4 border-t flex items-center justify-between gap-3 ${
+                isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <span className="text-xs text-slate-400">
+                Table: <code className="text-indigo-400 font-mono font-bold">public.asn_huid_sequences</code>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(ASN_HUID_SEQUENCE_SQL);
+                    setSqlCopied(true);
+                    notify('success', 'SQL script copied to clipboard!');
+                    setTimeout(() => setSqlCopied(false), 2000);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-md shadow-indigo-600/20 flex items-center gap-1.5"
+                >
+                  {sqlCopied ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-300" /> Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" /> Copy SQL Query
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => setShowSqlModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-700 hover:bg-slate-800 transition-colors text-slate-300"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>
