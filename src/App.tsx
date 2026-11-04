@@ -89,6 +89,7 @@ import { OutboundPlGeneratorView } from './components/OutboundPlGeneratorView';
 import { BarcodePickView } from './components/BarcodePickView';
 import { EcomGdnView } from './components/EcomGdnView';
 import { AmanteAsnView } from './components/AmanteAsnView';
+import { RanjanasGdnReconciliationView } from './components/RanjanasGdnReconciliationView';
 
 type SheetTabName =
   | 'BUTTON'
@@ -193,6 +194,13 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       description: 'Generates ASN Details, Inbound Orders PO Master/Details, HU_IDs, Item Master (63-col SKU Master & 67-col SKU UOM), and converted ADV Packing Lists.',
       status: 'active',
       category: 'Inbound & ASN Management',
+    },
+    {
+      id: 'ranjanas-gdn-reconciliation',
+      name: 'Ranjanas GDN Reconciliation',
+      description: 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.',
+      status: 'active',
+      category: 'Reconciliation & GDN',
     },
   ],
 };
@@ -1998,6 +2006,8 @@ export function App() {
               }}
               onUploadSku={handleUploadSkuFromFile}
             />
+          ) : selectedMacroId === 'ranjanas-gdn-reconciliation' ? (
+            <RanjanasGdnReconciliationView isDark={isDark} />
           ) : selectedMacroId !== 'daraz-pick' ? (
             <div
               className={`border-2 rounded-3xl p-12 text-center flex flex-col items-center justify-center ${

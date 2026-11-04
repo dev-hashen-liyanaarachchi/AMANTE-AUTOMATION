@@ -665,6 +665,15 @@ export const DEFAULT_AMANTE_MODULES: AutomationModuleRecord[] = [
     category: 'Inbound & ASN Management',
     sortOrder: 8,
   },
+  {
+    id: 'ranjanas-gdn-reconciliation',
+    customerCode: 'AMANTE',
+    name: 'Ranjanas GDN Reconciliation',
+    description: 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.',
+    status: 'active',
+    category: 'Reconciliation & GDN',
+    sortOrder: 9,
+  },
 ];
 
 export async function fetchCustomerModulesFromDatabase(
@@ -1200,7 +1209,8 @@ VALUES
   ('outbound-pl-generator', 'AMANTE', 'AMANTE Outbound PL Generator', 'Carton-level Packing List generator from HJ Inventory with Ctn & Part No sorting, GTIN cleanup, variance tracking, and individual Excel exports.', 'active', 'Outbound Logistics', 5),
   ('barcode-pick', 'AMANTE', 'Barcode Pick', 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.', 'active', 'B2B Logistics', 6),
   ('ecom-gdn', 'AMANTE', 'ECOM GDN & Reconciliation', 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.', 'active', 'Reconciliation & Dispatch', 7),
-  ('amante-asn', 'AMANTE', 'AMANTE ASN & Inbound Generator', 'Generates ASN Details, Inbound Orders PO Master/Details, HU_IDs, Item Master (63-col SKU Master & 67-col SKU UOM), and converted ADV Packing Lists.', 'active', 'Inbound & ASN Management', 8)
+  ('amante-asn', 'AMANTE', 'AMANTE ASN & Inbound Generator', 'Generates ASN Details, Inbound Orders PO Master/Details, HU_IDs, Item Master (63-col SKU Master & 67-col SKU UOM), and converted ADV Packing Lists.', 'active', 'Inbound & ASN Management', 8),
+  ('ranjanas-gdn-reconciliation', 'AMANTE', 'Ranjanas GDN Reconciliation', 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.', 'active', 'Reconciliation & GDN', 9)
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
     description = EXCLUDED.description,
