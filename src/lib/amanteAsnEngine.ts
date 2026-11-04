@@ -64,6 +64,13 @@ export interface AsnProcessResult {
     uniqueSkus: number;
     newItemMasterCount: number;
   };
+  sequence: {
+    startingCarton: number;
+    lastCartonNo: number;
+    lastHuId: string;
+    nextStartingCarton: number;
+    prefix: string;
+  };
   invoiceNumber: string;
   timestamp: string;
 }
@@ -1111,6 +1118,8 @@ export function executeAsnPipeline(
 
   // Assign sequential HU IDs and Supplier HUs (VBA HUID_01 -> HUID_11A)
   let ctnCounter = startCtn;
+  let lastAssignedHuId = '';
+
   ctnGroups.forEach((groupItems, ctnNum) => {
     const itemCount = groupItems.reduce((acc, it) => acc + it.qty, 0);
     const weightFactor = getWeightFactor(itemCount);
@@ -1122,6 +1131,7 @@ export function executeAsnPipeline(
       item.cbmFactor = weightFactor;
       const suffix = isMultiItem ? getLetterSuffix(itemIdx) : '';
       item.huId = `${huPrefix}-${ctnStr}${suffix}`;
+      lastAssignedHuId = item.huId;
       const colorClean = item.color ? item.color.trim() : 'CMB4';
 
       // Middleware: full supplier HU (max 30 chars, unshortened if <= 30)
@@ -1363,6 +1373,9 @@ export function executeAsnPipeline(
   const totalCbm = plItems.reduce((acc, it) => acc + (it.cbmFactor || 0.003), 0);
   const uniqueStyles = new Set(plItems.map((it) => it.style)).size;
 
+  const actualLastCtn = totalCartons > 0 ? (startCtn + totalCartons - 1) : 0;
+  const actualNextCtn = totalCartons > 0 ? (actualLastCtn + 1) : startCtn;
+
   return {
     advPlRows: plItems,
     asnMasterRows,
@@ -1380,6 +1393,13 @@ export function executeAsnPipeline(
       uniqueStyles,
       uniqueSkus: distinctGtins.size,
       newItemMasterCount: distinctGtins.size,
+    },
+    sequence: {
+      startingCarton: startCtn,
+      lastCartonNo: actualLastCtn,
+      lastHuId: lastAssignedHuId,
+      nextStartingCarton: actualNextCtn,
+      prefix: huPrefix,
     },
     invoiceNumber: distinctInvoices.length > 0 ? distinctInvoices.join('_') : invoiceNo,
     timestamp: formatTimestamp(),

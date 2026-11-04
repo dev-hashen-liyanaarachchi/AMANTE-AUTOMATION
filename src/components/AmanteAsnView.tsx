@@ -336,10 +336,17 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
         setPage(1);
 
         // Compute highest carton number generated and last HU ID
-        if (result.advPlRows && result.advPlRows.length > 0) {
-          const maxCtn = Math.max(...result.advPlRows.map(r => r.ctnNo));
-          const lastHu = result.advPlRows[result.advPlRows.length - 1]?.huId || '';
+        const startCtn = result.sequence?.startingCarton || config.startingCtnNumber || 1;
+        const maxCtn =
+          result.sequence?.lastCartonNo ||
+          (result.kpis.totalCartons > 0 ? startCtn + result.kpis.totalCartons - 1 : startCtn);
+        const lastHu =
+          result.sequence?.lastHuId ||
+          (result.advPlRows && result.advPlRows.length > 0 ? result.advPlRows[result.advPlRows.length - 1]?.huId : '') ||
+          `${config.huIdPrefix}-${String(maxCtn).padStart(2, '0')}`;
+        const nextCtn = result.sequence?.nextStartingCarton || (maxCtn > 0 ? maxCtn + 1 : 1);
 
+        if (maxCtn > 0) {
           // Persist to Supabase and Local Storage for next batch
           await saveAsnHuSequence(config.clientCode, config.whId, maxCtn, lastHu, config.huIdPrefix);
 
@@ -354,12 +361,12 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
           // Prepare next starting carton for subsequent run on the same day
           setConfig(prev => ({
             ...prev,
-            startingCtnNumber: maxCtn + 1,
+            startingCtnNumber: nextCtn,
           }));
 
           notify(
             'success',
-            `ASN Pipeline complete! Next batch will auto-start at Carton #${maxCtn + 1} (${config.huIdPrefix}-${String(maxCtn + 1).padStart(2, '0')}).`
+            `ASN Pipeline complete! Generated Cartons #${startCtn} to #${maxCtn}. Next batch will auto-start at Carton #${nextCtn} (${config.huIdPrefix}-${String(nextCtn).padStart(2, '0')}).`
           );
         } else {
           notify(

@@ -844,6 +844,15 @@ export function getTodayHuPrefix(d: Date = new Date()): string {
 const LOCAL_STORAGE_HUID_SEQ_KEY = 'AMANTE_ASN_HUID_SEQUENCE';
 
 /**
+ * Safely extracts carton integer from HU ID string (e.g. "AMNT04112026-238" -> 238, "AMNT04112026-238A" -> 238)
+ */
+export function extractCartonFromHuid(huid?: string): number {
+  if (!huid) return 0;
+  const m = String(huid).trim().match(/-(\d+)[A-Z]*$/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+/**
  * Fetches the next starting carton number and HU ID prefix from Supabase / Local DB.
  * If today is a new date, it automatically resets to carton 1 and updates the prefix.
  * If on the same date, it continues from last_carton_no + 1 (e.g. 119 -> 120).
@@ -875,7 +884,15 @@ export async function fetchAsnHuSequence(
 
       if (!error && data) {
         if (data.date_str === todayDateStr) {
-          const lastCtn = Number(data.last_carton_no) || 0;
+          const rawLastCtn = Number(data.last_carton_no) || 0;
+          const ctnFromHu = extractCartonFromHuid(data.last_huid);
+          const lastCtn = Math.max(rawLastCtn, ctnFromHu);
+
+          // Self-heal: If stored last_carton_no lagged behind last_huid, fix it in DB!
+          if (lastCtn > rawLastCtn) {
+            saveAsnHuSequence(customerCode, whId, lastCtn, data.last_huid, data.prefix || todayPrefix).catch(() => {});
+          }
+
           return {
             nextStartingCarton: lastCtn > 0 ? lastCtn + 1 : 1,
             prefix: data.prefix || todayPrefix,
@@ -907,7 +924,10 @@ export async function fetchAsnHuSequence(
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed.date_str === todayDateStr) {
-        const lastCtn = Number(parsed.last_carton_no) || 0;
+        const rawLastCtn = Number(parsed.last_carton_no) || 0;
+        const ctnFromHu = extractCartonFromHuid(parsed.last_huid);
+        const lastCtn = Math.max(rawLastCtn, ctnFromHu);
+
         return {
           nextStartingCarton: lastCtn > 0 ? lastCtn + 1 : 1,
           prefix: parsed.prefix || todayPrefix,
@@ -948,13 +968,17 @@ export async function saveAsnHuSequence(
   const prefix = customPrefix || `AMNT${todayDateStr}`;
   const seqId = `${customerCode.toUpperCase()}_${whId.toUpperCase()}`;
 
+  // Robust validation: ensure carton number is never smaller than the carton in lastHuid
+  const ctnFromHu = extractCartonFromHuid(lastHuid);
+  const validatedLastCartonNo = Math.max(lastCartonNo || 0, ctnFromHu);
+
   const payload: AsnHuSequenceRecord = {
     id: seqId,
     customer_code: customerCode.toUpperCase(),
     wh_id: whId.toUpperCase(),
     date_str: todayDateStr,
     prefix,
-    last_carton_no: lastCartonNo,
+    last_carton_no: validatedLastCartonNo,
     last_huid: lastHuid,
     updated_at: new Date().toISOString(),
   };
