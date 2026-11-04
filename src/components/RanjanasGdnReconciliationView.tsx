@@ -30,6 +30,7 @@ import {
   CheckSquare,
   Square,
   Hash,
+  Plus,
 } from 'lucide-react';
 import {
   GdnReconConfig,
@@ -63,10 +64,50 @@ export const RanjanasGdnReconciliationView: React.FC<RanjanasGdnReconciliationVi
   const [availableTasks, setAvailableTasks] = useState<{ task: string; rawNote: string; rowCount: number; totalQty: number }[]>([]);
 
   // --------------------------------------------------------------------------
-  // State: Filter Inputs
+  // State: Filter Inputs & Multi-Select Helpers
   // --------------------------------------------------------------------------
   const [poInput, setPoInput] = useState<string>('');
   const [taskInput, setTaskInput] = useState<string>('');
+
+  // Selected POs array derived from poInput
+  const selectedPosList = useMemo(() => {
+    return poInput
+      .split(/[\s,;\n]+/)
+      .map(p => cleanPoNumber(p))
+      .filter(p => p.length > 0);
+  }, [poInput]);
+
+  // Selected Tasks array derived from taskInput
+  const selectedTasksList = useMemo(() => {
+    return taskInput
+      .split(/[\s,;\n]+/)
+      .map(t => t.trim())
+      .filter(t => t.length > 0);
+  }, [taskInput]);
+
+  // Toggle PO in poInput
+  const togglePo = (cleanPo: string) => {
+    const list = [...selectedPosList];
+    const idx = list.indexOf(cleanPo);
+    if (idx !== -1) {
+      list.splice(idx, 1);
+    } else {
+      list.push(cleanPo);
+    }
+    setPoInput(list.join(', '));
+  };
+
+  // Toggle Task in taskInput
+  const toggleTask = (taskId: string) => {
+    const list = [...selectedTasksList];
+    const idx = list.indexOf(taskId);
+    if (idx !== -1) {
+      list.splice(idx, 1);
+    } else {
+      list.push(taskId);
+    }
+    setTaskInput(list.join(', '));
+  };
 
   // --------------------------------------------------------------------------
   // State: Reconciliation Processing & Output
@@ -536,10 +577,22 @@ export const RanjanasGdnReconciliationView: React.FC<RanjanasGdnReconciliationVi
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
           {/* PO Number Input (Takes 2 cols) */}
           <div className="lg:col-span-2 space-y-1.5">
-            <label className="text-[11px] font-bold text-slate-400 flex items-center justify-between">
-              <span>Inventory PO Number(s) (Col AN)</span>
-              <span className="text-[10px] text-indigo-400 font-mono">auto-strips AMANTE-</span>
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold text-slate-400">
+                Inventory PO Number(s) (Col AN)
+              </label>
+              <div className="flex items-center gap-2">
+                {poInput && (
+                  <button
+                    onClick={() => setPoInput('')}
+                    className="text-[10px] text-slate-400 hover:text-rose-400 font-mono transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+                <span className="text-[10px] text-indigo-400 font-mono">auto-strips AMANTE-</span>
+              </div>
+            </div>
             <input
               type="text"
               value={poInput}
@@ -551,67 +604,89 @@ export const RanjanasGdnReconciliationView: React.FC<RanjanasGdnReconciliationVi
                   : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-indigo-600'
               }`}
             />
-            {/* Quick PO Chips */}
+            {/* Quick PO Chips (Multi-Select / Toggle) */}
             {availablePos.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <span className="text-[10px] text-slate-500 font-bold uppercase">Quick Pick:</span>
-                {availablePos.slice(0, 5).map(p => (
-                  <button
-                    key={p.cleanPo}
-                    onClick={() => setPoInput(p.cleanPo)}
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-lg border transition-all ${
-                      poInput.includes(p.cleanPo)
-                        ? 'bg-indigo-600 text-white border-indigo-500'
-                        : isDark
-                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                    }`}
-                    title={`${p.rowCount} rows, ${p.totalQty.toLocaleString()} pcs`}
-                  >
-                    {p.cleanPo} ({p.totalQty})
-                  </button>
-                ))}
+                {availablePos.slice(0, 8).map(p => {
+                  const isSelected = selectedPosList.includes(p.cleanPo);
+                  return (
+                    <button
+                      key={p.cleanPo}
+                      onClick={() => togglePo(p.cleanPo)}
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-lg border transition-all flex items-center gap-1 ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                          : isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                      title={`${p.rowCount} rows, ${p.totalQty.toLocaleString()} pcs. Click to toggle selection.`}
+                    >
+                      {isSelected ? <Check className="w-3 h-3 text-emerald-300" /> : <Plus className="w-3 h-3 opacity-60" />}
+                      <span>{p.cleanPo}</span>
+                      <span className="opacity-60 text-[9px]">({p.totalQty})</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
 
           {/* Transport Task Input (Takes 2 cols) */}
           <div className="lg:col-span-2 space-y-1.5">
-            <label className="text-[11px] font-bold text-slate-400 flex items-center justify-between">
-              <span>IFS Transport Task ID (Col AL Note)</span>
-              <span className="text-[10px] text-cyan-400 font-mono">matches Transport Task &lt;ID&gt;</span>
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold text-slate-400">
+                IFS Transport Task ID(s) (Col AL Note)
+              </label>
+              <div className="flex items-center gap-2">
+                {taskInput && (
+                  <button
+                    onClick={() => setTaskInput('')}
+                    className="text-[10px] text-slate-400 hover:text-rose-400 font-mono transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+                <span className="text-[10px] text-cyan-400 font-mono">multi-task supported</span>
+              </div>
+            </div>
             <input
               type="text"
               value={taskInput}
               onChange={e => setTaskInput(e.target.value)}
-              placeholder="e.g. 13449 (Task ID from IFS Note)"
+              placeholder="e.g. 13449, 13448 (comma / space separated)"
               className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono font-bold border transition-colors outline-none ${
                 isDark
                   ? 'bg-slate-950 border-slate-700 text-white focus:border-cyan-500'
                   : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-cyan-600'
               }`}
             />
-            {/* Quick Task Chips */}
+            {/* Quick Task Chips (Multi-Select / Toggle) */}
             {availableTasks.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <span className="text-[10px] text-slate-500 font-bold uppercase">Quick Pick:</span>
-                {availableTasks.slice(0, 5).map(t => (
-                  <button
-                    key={t.task}
-                    onClick={() => setTaskInput(t.task)}
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-lg border transition-all ${
-                      taskInput.includes(t.task)
-                        ? 'bg-cyan-600 text-white border-cyan-500'
-                        : isDark
-                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                    }`}
-                    title={`${t.rowCount} rows, ${t.totalQty.toLocaleString()} pcs`}
-                  >
-                    Task {t.task} ({t.totalQty})
-                  </button>
-                ))}
+                {availableTasks.slice(0, 8).map(t => {
+                  const isSelected = selectedTasksList.includes(t.task);
+                  return (
+                    <button
+                      key={t.task}
+                      onClick={() => toggleTask(t.task)}
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-lg border transition-all flex items-center gap-1 ${
+                        isSelected
+                          ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                          : isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                      title={`${t.rowCount} rows, ${t.totalQty.toLocaleString()} pcs. Click to toggle selection.`}
+                    >
+                      {isSelected ? <Check className="w-3 h-3 text-cyan-200" /> : <Plus className="w-3 h-3 opacity-60" />}
+                      <span>Task {t.task}</span>
+                      <span className="opacity-60 text-[9px]">({t.totalQty})</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

@@ -358,9 +358,10 @@ export function executeGdnReconciliation(
     .map(p => cleanPoNumber(p))
     .filter(p => p.length > 0);
 
-  // Normalize target Transport Tasks
+  // Normalize target Transport Tasks (supports multiple tasks e.g. ['13449', '13448'])
   const targetTasks = (config.transportTasks || [])
-    .map(t => cleanText(t).toLowerCase())
+    .flatMap(t => String(t).split(/[\s,;\n]+/))
+    .map(t => extractTransportTaskId(t) || cleanText(t).toLowerCase())
     .filter(t => t.length > 0);
 
   // 1. Filter Inventory Records by PO
@@ -369,12 +370,15 @@ export function executeGdnReconciliation(
     return targetPos.includes(r.cleanPo);
   });
 
-  // 2. Filter IFS Records by Transport Task / Note
+  // 2. Filter IFS Records by Transport Task / Note (matches any of the target tasks)
   const filteredIfs = allIfsRecords.filter(r => {
     if (targetTasks.length === 0) return true; // If no filter provided, include all
     const noteLower = r.note.toLowerCase();
     const taskIdLower = r.transportTaskId.toLowerCase();
-    return targetTasks.some(t => noteLower.includes(t) || taskIdLower === t);
+    return targetTasks.some(t => {
+      const cleanT = t.toLowerCase();
+      return taskIdLower === cleanT || noteLower.includes(cleanT);
+    });
   });
 
   // 3. Group and SUMIF Inventory Qty by Color
