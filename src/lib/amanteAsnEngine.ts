@@ -1087,18 +1087,37 @@ export function executeAsnPipeline(
 
   // 2. Parse Items Master Report if provided (with AMANTE- stripping)
   const itemRecordsMap = new Map<string, RawItemRecord>();
+  const existingGtinsInItems = new Set<string>();
+  const existingPartNosInItems = new Set<string>();
+
+  const registerItemRecord = (rec: RawItemRecord) => {
+    if (rec.cleanGtin) {
+      itemRecordsMap.set(rec.cleanGtin, rec);
+      const cleanUpper = rec.cleanGtin.trim().toUpperCase();
+      existingGtinsInItems.add(cleanUpper);
+      const noZeroes = cleanUpper.replace(/^0+/, '');
+      if (noZeroes) existingGtinsInItems.add(noZeroes);
+    }
+    if (rec.rawItemNumber) {
+      const c = cleanGtinString(rec.rawItemNumber).trim().toUpperCase();
+      if (c) {
+        existingGtinsInItems.add(c);
+        const noZ = c.replace(/^0+/, '');
+        if (noZ) existingGtinsInItems.add(noZ);
+      }
+    }
+    if (rec.alternateItemNumber) {
+      const alt = cleanText(rec.alternateItemNumber).trim().toUpperCase();
+      if (alt) existingPartNosInItems.add(alt);
+    }
+  };
+
   if (Array.isArray(rawItemsReportRows) && rawItemsReportRows.length > 0) {
     if (typeof rawItemsReportRows[0] === 'object' && !Array.isArray(rawItemsReportRows[0])) {
-      (rawItemsReportRows as RawItemRecord[]).forEach((rec) => {
-        if (rec.cleanGtin) itemRecordsMap.set(rec.cleanGtin, rec);
-      });
+      (rawItemsReportRows as RawItemRecord[]).forEach(registerItemRecord);
     } else if (rawItemsReportRows.length > 1) {
       const records = parseItemsMasterReport(rawItemsReportRows as any[][]);
-      records.forEach((rec) => {
-        if (rec.cleanGtin) {
-          itemRecordsMap.set(rec.cleanGtin, rec);
-        }
-      });
+      records.forEach(registerItemRecord);
     }
   }
 
@@ -1300,6 +1319,8 @@ export function executeAsnPipeline(
   });
 
   // 7. Build SKU Master (63 cols) & SKU UOM (67 cols) - Exact match to Item Master_20260617_141919.xlsx
+  // IMPORTANT: Only include SKUs present in the Packing List that DO NOT exist in Items.xlsx (Items Master Report).
+  // Warehouse operators upload Item Master to Middleware only to create new / missing items in the system.
   const skuMasterRows: any[][] = [SKU_MASTER_HEADERS];
   const skuUomRows: any[][] = [SKU_UOM_HEADERS];
 
@@ -1309,13 +1330,51 @@ export function executeAsnPipeline(
     if (it.gtin) distinctGtins.add(it.gtin);
   });
 
+  // Filter for SKUs that are MISSING in Items.xlsx (new SKUs to be created)
+  const newGtinsToCreate: string[] = [];
   distinctGtins.forEach((gtin) => {
+    const cleanG = cleanGtinString(gtin).trim().toUpperCase();
+    const noZG = cleanG.replace(/^0+/, '');
+
+    const existsInItemsReport =
+      itemRecordsMap.has(gtin) ||
+      (cleanG && itemRecordsMap.has(cleanG)) ||
+      (cleanG && existingGtinsInItems.has(cleanG)) ||
+      (noZG && existingGtinsInItems.has(noZG));
+
+    // Also check if any PL item with this GTIN has a partNo that exists in Items.xlsx
+    let existsByPart = false;
+    if (!existsInItemsReport && existingPartNosInItems.size > 0) {
+      const plItem = plItems.find((it) => it.gtin === gtin);
+      if (plItem?.partNo) {
+        const cleanP = cleanText(plItem.partNo).trim().toUpperCase();
+        if (cleanP && existingPartNosInItems.has(cleanP)) {
+          existsByPart = true;
+        }
+      }
+    }
+
+    const alreadyExists = existsInItemsReport || existsByPart;
+
+    // If Items.xlsx was provided (itemRecordsMap.size > 0), ONLY include missing SKUs
+    if (itemRecordsMap.size > 0) {
+      if (!alreadyExists) {
+        newGtinsToCreate.push(gtin);
+      }
+    } else {
+      // Fallback: If no Items.xlsx was uploaded, include all distinct GTINs
+      newGtinsToCreate.push(gtin);
+    }
+  });
+
+  newGtinsToCreate.forEach((gtin) => {
     const matchedItem = itemRecordsMap.get(gtin);
     const skuRec = skuLookupMap.get(gtin);
+    const plItem = plItems.find((it) => it.gtin === gtin);
     const desc =
       skuRec?.description ||
       matchedItem?.description ||
-      plItems.find((it) => it.gtin === gtin)?.description ||
+      plItem?.description ||
       '';
 
     // SKU Master row (63 columns)
@@ -1392,7 +1451,7 @@ export function executeAsnPipeline(
       totalCbm: parseFloat(totalCbm.toFixed(3)),
       uniqueStyles,
       uniqueSkus: distinctGtins.size,
-      newItemMasterCount: distinctGtins.size,
+      newItemMasterCount: newGtinsToCreate.length,
     },
     sequence: {
       startingCarton: startCtn,

@@ -477,11 +477,15 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
 
   const handleExportItemMaster = async () => {
     if (!processedResult) return;
+    if (processedResult.skuMasterRows.length <= 1) {
+      notify('info', 'All SKUs in this Packing List already exist in Items.xlsx. No new Item Master file needs to be exported.');
+      return;
+    }
     setIsExporting(true);
     try {
       const blob = await exportItemMasterWorkbook(processedResult);
       triggerDownload(blob, `Item Master_${processedResult.timestamp}.xlsx`);
-      notify('success', 'Item Master (63-col SKU Master & 67-col SKU UOM) exported successfully.');
+      notify('success', `Item Master (${processedResult.skuMasterRows.length - 1} new SKUs) exported successfully.`);
     } catch (err: any) {
       notify('error', `Export Item Master failed: ${err.message}`);
     } finally {
@@ -719,8 +723,8 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
               </span>
             </div>
             <div className={`p-3 rounded-2xl border ${isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Item Master SKUs</span>
-              <span className="text-xl font-black text-pink-400 mt-1 block">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">New SKUs (Item Master)</span>
+              <span className={`text-xl font-black mt-1 block ${processedResult.kpis.newItemMasterCount > 0 ? 'text-pink-400' : 'text-emerald-400'}`}>
                 {processedResult.kpis.newItemMasterCount.toLocaleString()}
               </span>
             </div>
@@ -1605,6 +1609,16 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                   ))}
                 </tbody>
               </table>
+            ) : activeTab === 'item_master' && processedResult.skuMasterRows.length <= 1 ? (
+              <div className="py-16 px-6 text-center flex flex-col items-center justify-center">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mb-3">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                </div>
+                <h3 className="text-sm font-bold text-emerald-400">All SKUs Exist in Items Master Report</h3>
+                <p className="text-xs text-slate-400 max-w-md mt-1.5">
+                  All {processedResult.kpis.uniqueSkus.toLocaleString()} SKUs in this Packing List already exist in Items.xlsx. No new items need to be uploaded to Middleware.
+                </p>
+              </div>
             ) : (
               // 2D Array Matrix Table
               <table className="w-full text-left text-xs border-collapse whitespace-nowrap">
