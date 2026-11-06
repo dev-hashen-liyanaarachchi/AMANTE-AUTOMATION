@@ -65,8 +65,8 @@ export interface BulkWorkbookState {
   skuSheet: string[][];
   cleanedInventory: string[][];
   newCustomerOrder: NewCustomerOrderRow[];
-  outboundMaster: (string | number)[][];
-  outboundDetail: (string | number)[][];
+  outboundMaster: (string | number | null)[][];
+  outboundDetail: (string | number | null)[][];
   summary: BulkSummaryRow[];
   buttonSummary: BulkButtonSummary | null;
   defaultPONo: string;
@@ -829,9 +829,9 @@ export function runBulkMacroProcess(
   }
 
   // 9. Generate OutBound Detail (39 columns)
-  const outboundDetail: (string | number)[][] = [OUTBOUND_DETAIL_HEADERS];
+  const outboundDetail: (string | number | null)[][] = [OUTBOUND_DETAIL_HEADERS];
   for (const item of newCustomerOrder) {
-    const row = new Array(39).fill('');
+    const row: (string | number | null)[] = new Array(39).fill(null);
     row[4] = 'NEW';
     row[5] = 'NUGE';
     row[6] = 'AMANTE';
@@ -855,14 +855,14 @@ export function runBulkMacroProcess(
   }
 
   // 10. Generate OutBound MASTER (101 columns)
-  const outboundMaster: (string | number)[][] = [OUTBOUND_MASTER_HEADERS];
+  const outboundMaster: (string | number | null)[][] = [OUTBOUND_MASTER_HEADERS];
   const seenMasterPOs = new Set<string>();
 
   for (const item of newCustomerOrder) {
     if (!seenMasterPOs.has(item.newPONo)) {
       seenMasterPOs.add(item.newPONo);
 
-      const mRow = new Array(101).fill('');
+      const mRow: (string | number | null)[] = new Array(101).fill(null);
       mRow[3] = 'NEW';
       mRow[4] = 'NUGE';
       mRow[5] = 'AMANTE';
@@ -1142,14 +1142,16 @@ export async function exportBulkWorkbooksZip(
       // Sheet 1: OutBound MASTER
       const wsM = wb.addWorksheet('OutBound MASTER');
       filteredMaster.forEach((r, idx) => {
-        const row = wsM.addRow(r);
+        const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+        const row = wsM.addRow(cleanRow);
         if (idx === 0) row.font = { bold: true };
       });
 
       // Sheet 2: OutBound Detail
       const wsD = wb.addWorksheet('OutBound Detail');
       filteredDetail.forEach((r, idx) => {
-        const row = wsD.addRow(r);
+        const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+        const row = wsD.addRow(cleanRow);
         if (idx === 0) row.font = { bold: true };
       });
 
@@ -1203,14 +1205,16 @@ export async function exportBulkWorkbooksZip(
     // Sheet 1: OutBound MASTER
     const wsM = wb.addWorksheet('OutBound MASTER');
     state.outboundMaster.forEach((r, idx) => {
-      const row = wsM.addRow(r);
+      const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+      const row = wsM.addRow(cleanRow);
       if (idx === 0) row.font = { bold: true };
     });
 
     // Sheet 2: OutBound Detail
     const wsD = wb.addWorksheet('OutBound Detail');
     state.outboundDetail.forEach((r, idx) => {
-      const row = wsD.addRow(r);
+      const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+      const row = wsD.addRow(cleanRow);
       if (idx === 0) row.font = { bold: true };
     });
 

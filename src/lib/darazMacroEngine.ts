@@ -35,7 +35,7 @@ export interface FreeIssueStatusRow {
 }
 
 export interface OutboundDetailRow {
-  values: (string | number)[]; // Cols A..AM (39 cols)
+  values: (string | number | null)[]; // Cols A..AM (39 cols)
   isFreeIssue: boolean; // RGB(255, 192, 0)
 }
 
@@ -56,7 +56,7 @@ export interface WorkbookState {
   freeIssue: string[][];
   inventory: string[][];
   mrn: string[][];
-  outboundMaster: (string | number)[][];
+  outboundMaster: (string | number | null)[][];
   outboundDetail: OutboundDetailRow[];
   summary: SummarySheetRow[];
   qrPrint: QrPrintRow[];
@@ -369,7 +369,7 @@ export function executeCreatePick(state: WorkbookState): WorkbookState {
     },
     isFreeIssue: boolean
   ): OutboundDetailRow => {
-    const vals: (string | number)[] = new Array(39).fill('');
+    const vals: (string | number | null)[] = new Array(39).fill(null);
     vals[4] = 'NEW';               // E
     vals[5] = 'NUGE';              // F
     vals[6] = 'AMANTE';            // G
@@ -566,13 +566,13 @@ export function executeCreatePick(state: WorkbookState): WorkbookState {
   }
 
   // 7. GENERATE OUTBOUND MASTER SHEET
-  const outboundMaster: (string | number)[][] = [];
+  const outboundMaster: (string | number | null)[][] = [];
   for (const [, uOrd] of uniqueOrders.entries()) {
     const orderCode = uOrd.orderOrig;
     const picklistCode = uOrd.picklistCode.toLowerCase();
     if (tempButtonDict.has(picklistCode)) {
       const loadId = tempButtonDict.get(picklistCode)!;
-      const mRow: (string | number)[] = new Array(OUTBOUND_MASTER_HEADERS.length).fill('');
+      const mRow: (string | number | null)[] = new Array(OUTBOUND_MASTER_HEADERS.length).fill(null);
       mRow[colLetterToIndex('D')] = 'NEW';
       mRow[colLetterToIndex('E')] = 'NUGE';
       mRow[colLetterToIndex('F')] = 'AMANTE';
@@ -858,7 +858,8 @@ export async function executeExportPickSheets(state: WorkbookState): Promise<str
   wsMast.addRow(OUTBOUND_MASTER_HEADERS);
   wsMast.getRow(1).font = { bold: true };
   for (const mRow of state.outboundMaster) {
-    wsMast.addRow(mRow);
+    const cleanRow = mRow.map((v) => (v === '' || v === undefined ? null : v));
+    wsMast.addRow(cleanRow);
   }
 
   // Sheet 2: OutBound Detail
@@ -866,7 +867,8 @@ export async function executeExportPickSheets(state: WorkbookState): Promise<str
   wsOut.addRow(OUTBOUND_DETAIL_HEADERS);
   wsOut.getRow(1).font = { bold: true };
   state.outboundDetail.forEach((dRow) => {
-    const added = wsOut.addRow(dRow.values);
+    const cleanVals = dRow.values.map((v) => (v === '' || v === undefined ? null : v));
+    const added = wsOut.addRow(cleanVals);
     if (dRow.isFreeIssue) {
       for (let c = 1; c <= 39; c++) {
         added.getCell(c).fill = {

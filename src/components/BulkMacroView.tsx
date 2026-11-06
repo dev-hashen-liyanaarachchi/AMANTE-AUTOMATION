@@ -1400,7 +1400,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
                     >
                       {row.map((c, ci) => (
                         <td key={ci} className="py-1.5 px-2 whitespace-nowrap">
-                          {String(c)}
+                          {c != null ? String(c) : ''}
                         </td>
                       ))}
                     </tr>
@@ -1447,7 +1447,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
                     >
                       {row.map((c, ci) => (
                         <td key={ci} className="py-1.5 px-2 whitespace-nowrap">
-                          {String(c)}
+                          {c != null ? String(c) : ''}
                         </td>
                       ))}
                     </tr>

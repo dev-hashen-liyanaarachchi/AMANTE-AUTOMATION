@@ -4407,7 +4407,7 @@ function renderActiveSheetTable(
 
   if (sheet === 'OutBound Detail') {
     const filtered = q
-      ? wb.outboundDetail.filter((r) => r.values.some((v) => String(v).toLowerCase().includes(q)))
+      ? wb.outboundDetail.filter((r) => r.values.some((v) => v != null && String(v).toLowerCase().includes(q)))
       : wb.outboundDetail;
     return (
       <table className="w-full border-collapse text-xs">
@@ -4479,7 +4479,7 @@ function renderActiveSheetTable(
 
   if (sheet === 'OutBound MASTER') {
     const filtered = q
-      ? wb.outboundMaster.filter((r) => r.some((v) => String(v).toLowerCase().includes(q)))
+      ? wb.outboundMaster.filter((r) => r.some((v) => v != null && String(v).toLowerCase().includes(q)))
       : wb.outboundMaster;
     return (
       <table className="w-full border-collapse text-xs">
