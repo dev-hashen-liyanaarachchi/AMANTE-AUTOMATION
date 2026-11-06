@@ -1186,7 +1186,7 @@ export function executeAsnPipeline(
   // 5. Build ASN Master, ASN DETAIL & Mail Share ASN DETAIL Rows
   const asnMasterRows: any[][] = [ASN_MASTER_HEADERS];
   distinctInvoices.forEach((inv) => {
-    const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill('');
+    const asnMasterRow = new Array(ASN_MASTER_HEADERS.length).fill(null);
     asnMasterRow[3] = 'NEW';
     asnMasterRow[4] = whId;
     asnMasterRow[5] = clientCode;
@@ -1207,7 +1207,7 @@ export function executeAsnPipeline(
     const displayItemNum = item.gtin ? String(item.gtin) : item.partNo;
 
     // 1. Middleware Upload ASN DETAIL row (Matches ASN Details_20261030_133701 u.xlsx)
-    const row = new Array(ASN_DETAIL_HEADERS.length).fill('');
+    const row = new Array(ASN_DETAIL_HEADERS.length).fill(null);
     row[3] = 'NEW';
     row[4] = whId;
     row[5] = clientCode;
@@ -1240,7 +1240,7 @@ export function executeAsnPipeline(
     asnDetailRows.push(row);
 
     // 2. Mail Share ASN DETAIL row (Matches ASN_DETAIL_20261030_133706 m.xlsx)
-    const mailRow = new Array(ASN_DETAIL_HEADERS.length).fill('');
+    const mailRow = new Array(ASN_DETAIL_HEADERS.length).fill(null);
     mailRow[3] = 'NEW';
     mailRow[4] = whId;
     mailRow[5] = clientCode;
@@ -1276,7 +1276,7 @@ export function executeAsnPipeline(
   // 6. Build PO_MASTER & PO_DETAILS Rows (Matches Inbound Orders_20261030_133701 u.xlsx)
   const poMasterRows: any[][] = [PO_MASTER_HEADERS];
   distinctInvoices.forEach((inv) => {
-    const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill('');
+    const poMasterRow = new Array(PO_MASTER_HEADERS.length).fill(null);
     poMasterRow[3] = 'NEW';
     poMasterRow[4] = whId;
     poMasterRow[5] = clientCode;
@@ -1294,7 +1294,7 @@ export function executeAsnPipeline(
     const inv = cleanOrderNumber(item.invoiceNo || invoiceNo, clientCode);
     const displayItemNum = item.gtin ? String(item.gtin) : item.partNo;
 
-    const row = new Array(PO_DETAILS_HEADERS.length).fill('');
+    const row = new Array(PO_DETAILS_HEADERS.length).fill(null);
     row[4] = 'NEW';
     row[5] = whId;
     row[6] = clientCode;
@@ -1378,7 +1378,7 @@ export function executeAsnPipeline(
       '';
 
     // SKU Master row (63 columns)
-    const smRow = new Array(SKU_MASTER_HEADERS.length).fill('');
+    const smRow = new Array(SKU_MASTER_HEADERS.length).fill(null);
     smRow[3] = 'NEW';
     smRow[4] = matchedItem?.warehouseId || whId;
     smRow[5] = matchedItem?.clientCode || clientCode;
@@ -1404,7 +1404,7 @@ export function executeAsnPipeline(
     skuMasterRows.push(smRow);
 
     // SKU UOM row (67 columns)
-    const suRow = new Array(SKU_UOM_HEADERS.length).fill('');
+    const suRow = new Array(SKU_UOM_HEADERS.length).fill(null);
     suRow[4] = 'NEW';
     suRow[6] = String(gtin); // Full string barcode
     suRow[7] = matchedItem?.warehouseId || whId;
@@ -1475,12 +1475,16 @@ export async function exportAsnDetailsWorkbook(result: AsnProcessResult): Promis
 
   // Sheet 1: ASN Master
   const wsMaster = wb.addWorksheet('ASN Master');
-  result.asnMasterRows.forEach((r) => wsMaster.addRow(r));
+  result.asnMasterRows.forEach((r, idx) => {
+    const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    wsMaster.addRow(cleanRow);
+  });
 
   // Sheet 2: ASN DETAIL
   const wsDetail = wb.addWorksheet('ASN DETAIL');
   result.asnDetailRows.forEach((r, rowIdx) => {
-    const row = wsDetail.addRow(r);
+    const cleanRow = rowIdx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    const row = wsDetail.addRow(cleanRow);
     if (rowIdx > 0) {
       row.getCell(11).numFmt = '@'; // Col K: DISPLAY_ITEM_NUMBER as text
       row.getCell(16).numFmt = '0.00'; // Col P: QUANTITY with two decimals
@@ -1501,12 +1505,16 @@ export async function exportInboundOrdersWorkbook(result: AsnProcessResult): Pro
 
   // Sheet 1: PO_MASTER
   const wsMaster = wb.addWorksheet('PO_MASTER');
-  result.poMasterRows.forEach((r) => wsMaster.addRow(r));
+  result.poMasterRows.forEach((r, idx) => {
+    const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    wsMaster.addRow(cleanRow);
+  });
 
   // Sheet 2: PO_DETAILS
   const wsDetail = wb.addWorksheet('PO_DETAILS');
   result.poDetailRows.forEach((r, rowIdx) => {
-    const row = wsDetail.addRow(r);
+    const cleanRow = rowIdx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    const row = wsDetail.addRow(cleanRow);
     if (rowIdx > 0) {
       row.getCell(12).numFmt = '@'; // Col L: DISPLAY_ITEM_NUMBER as text
       row.getCell(14).numFmt = '0.00'; // Col N: QUANTITY with two decimals
@@ -1528,7 +1536,8 @@ export async function exportItemMasterWorkbook(result: AsnProcessResult): Promis
   // Sheet 1: SKU Master (63 cols)
   const wsMaster = wb.addWorksheet('SKU Master');
   result.skuMasterRows.forEach((r, rowIdx) => {
-    const row = wsMaster.addRow(r);
+    const cleanRow = rowIdx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    const row = wsMaster.addRow(cleanRow);
     if (rowIdx > 0) {
       row.getCell(8).numFmt = '@'; // Col H: DISPLAY_ITEM_NUMBER as text
     }
@@ -1538,7 +1547,8 @@ export async function exportItemMasterWorkbook(result: AsnProcessResult): Promis
   // Sheet 2: SKU UOM (67 cols)
   const wsUom = wb.addWorksheet('SKU UOM');
   result.skuUomRows.forEach((r, rowIdx) => {
-    const row = wsUom.addRow(r);
+    const cleanRow = rowIdx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    const row = wsUom.addRow(cleanRow);
     if (rowIdx > 0) {
       row.getCell(7).numFmt = '@'; // Col G: DISPLAY_ITEM_NUMBER as text
     }
@@ -1582,12 +1592,16 @@ export async function exportMailShareAsnWorkbook(result: AsnProcessResult): Prom
   wb.creator = 'EFL 3PL AMANTE Automation Engine';
 
   const wsMaster = wb.addWorksheet('ASN Master');
-  result.asnMasterRows.forEach((r) => wsMaster.addRow(r));
+  result.asnMasterRows.forEach((r, idx) => {
+    const cleanRow = idx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    wsMaster.addRow(cleanRow);
+  });
 
   const wsDetail = wb.addWorksheet('ASN DETAIL');
   const detailRows = result.asnMailDetailRows || result.asnDetailRows;
   detailRows.forEach((r, rowIdx) => {
-    const row = wsDetail.addRow(r);
+    const cleanRow = rowIdx === 0 ? r : r.map((v) => (v === '' || v === undefined ? null : v));
+    const row = wsDetail.addRow(cleanRow);
     if (rowIdx > 0) {
       row.getCell(11).numFmt = '@'; // Col K: DISPLAY_ITEM_NUMBER as text
       row.getCell(16).numFmt = '0.00'; // Col P: QUANTITY with two decimals
