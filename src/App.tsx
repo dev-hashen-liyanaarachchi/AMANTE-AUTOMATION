@@ -40,6 +40,7 @@ import {
   ScanBarcode,
   ShoppingBag,
   ScanLine,
+  Mail,
 } from 'lucide-react';
 import {
   AppUser,
@@ -91,6 +92,7 @@ import { BarcodePickView } from './components/BarcodePickView';
 import { EcomGdnView } from './components/EcomGdnView';
 import { AmanteAsnView } from './components/AmanteAsnView';
 import { RanjanasGdnReconciliationView } from './components/RanjanasGdnReconciliationView';
+import { EcomEmailModal } from './components/EcomEmailModal';
 
 type SheetTabName =
   | 'BUTTON'
@@ -409,13 +411,18 @@ export function App() {
   const [sheetSearch, setSheetSearch] = useState('');
 
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => {
-    const saved = localStorage.getItem('efl_sidebar_open');
-    return saved !== null ? saved === 'true' : true;
+    const saved = localStorage.getItem('efl_sidebar_open_v2');
+    if (saved === null) {
+      localStorage.setItem('efl_sidebar_open_v2', 'false');
+      return false; // Default: collapsed (icon-only mode w-20)
+    }
+    return saved === 'true';
   });
 
   const toggleSidebar = () => {
     setIsSidebarOpen((prev) => {
       const next = !prev;
+      localStorage.setItem('efl_sidebar_open_v2', String(next));
       localStorage.setItem('efl_sidebar_open', String(next));
       return next;
     });
@@ -476,6 +483,7 @@ export function App() {
   const [showMrpModal, setShowMrpModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
+  const [showEcomEmailModal, setShowEcomEmailModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
 
   // Staged Files for Import
@@ -2441,6 +2449,25 @@ export function App() {
                     {isBusy ? <RefreshCw className="w-4 h-4 animate-spin text-white" /> : <Database className="w-4 h-4" />}
                     <span>Allocate & Export MRP</span>
                   </button>
+
+                  {/* Step 6: Outlook Email Draft (.eml) */}
+                  <button
+                    onClick={() => {
+                      if (workbook.buttonSummaryGroups.length === 0 && workbook.outboundDetail.length === 0) {
+                        notify('error', 'Please run "Generate Picks" first before creating email draft.');
+                        return;
+                      }
+                      setShowEcomEmailModal(true);
+                    }}
+                    disabled={isBusy}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 active:scale-95 text-white text-xs font-black shadow-md shadow-sky-600/30 transition border border-sky-400/30 cursor-pointer ${
+                      isBusy ? 'opacity-60 cursor-not-allowed pointer-events-none' : ''
+                    }`}
+                    title="Generate RFC-822 Outlook Draft Email (.eml) with Excel files attached & summary table"
+                  >
+                    <Mail className="w-4 h-4" />
+                    <span>Outlook Email (.eml)</span>
+                  </button>
                 </div>
 
                 {/* Reset Button (Clears all data and queue) */}
@@ -2884,6 +2911,20 @@ export function App() {
                                 <Copy className="w-3.5 h-3.5" /> Copy All 3 Tables (Email Ready)
                               </>
                             )}
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (workbook.buttonSummaryGroups.length === 0) {
+                                notify('error', 'Summary is empty. Generate picks first.');
+                                return;
+                              }
+                              setShowEcomEmailModal(true);
+                            }}
+                            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 active:scale-95 text-white text-xs font-black shadow-md transition cursor-pointer"
+                            title="Create RFC-822 Outlook Draft Email (.eml) with Excel files attached & summary table"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>Outlook Draft (.eml)</span>
                           </button>
                         </div>
                       </div>
@@ -4246,6 +4287,17 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* =================================================================
+          MODAL 5: OUTLOOK EMAIL DRAFT (.EML) CONFIGURATION & EXPORT
+          ================================================================= */}
+      <EcomEmailModal
+        isOpen={showEcomEmailModal}
+        onClose={() => setShowEcomEmailModal(false)}
+        workbook={workbook}
+        isDark={isDark}
+        onNotify={notify}
+      />
     </div>
   );
 }

@@ -842,7 +842,13 @@ const THIN_BORDER: Partial<ExcelJS.Borders> = {
   right: { style: 'thin', color: { argb: 'FF000000' } },
 };
 
-export async function executeExportPickSheets(state: WorkbookState): Promise<string[]> {
+export async function buildPickAndQrWorkbooks(state: WorkbookState): Promise<{
+  wbPick: ExcelJS.Workbook;
+  file1Name: string;
+  wbQr: ExcelJS.Workbook;
+  file2Name: string;
+  pkId: string;
+}> {
   const pkId =
     state.summary.length > 0 && String(state.summary[0].values[10] ?? '').trim() !== ''
       ? String(state.summary[0].values[10]).trim()
@@ -971,8 +977,13 @@ export async function executeExportPickSheets(state: WorkbookState): Promise<str
   });
 
   const file2Name = `AMANTE QR PRINT ${pkId} ${timestamp}.xlsx`;
-  await downloadWorkbook(wbQr, file2Name);
+  return { wbPick, file1Name, wbQr, file2Name, pkId };
+}
 
+export async function executeExportPickSheets(state: WorkbookState): Promise<string[]> {
+  const { wbPick, file1Name, wbQr, file2Name } = await buildPickAndQrWorkbooks(state);
+  await downloadWorkbook(wbPick, file1Name);
+  await downloadWorkbook(wbQr, file2Name);
   return [file1Name, file2Name];
 }
 
