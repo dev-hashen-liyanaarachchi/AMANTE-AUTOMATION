@@ -1291,6 +1291,189 @@ export async function copyFreeIssueTableForEmail(rows: FreeIssueStatusRow[]): Pr
   }
 }
 
+
+/**
+ * Copies all 3 tables together for email paste (Outlook / Gmail):
+ * 1. Free Issue Status (if present)
+ * 2. Active Picklist Queue Table (with Total row)
+ * 3. Order Load Summary Table (Email Ready)
+ */
+export async function copyCombinedEmailTables(options: {
+  pkInputs: PkInputRow[];
+  grandTotalQty: number | '';
+  grandTotalOrders: number | '';
+  buttonSummaryGroups: ButtonSummaryGroup[];
+  freeIssueStatusTable: FreeIssueStatusRow[];
+}): Promise<{ copiedFreeIssues: boolean; picklistCount: number; summaryGroupCount: number }> {
+  const { pkInputs, grandTotalQty, grandTotalOrders, buttonSummaryGroups, freeIssueStatusTable } = options;
+
+  const activePkRows = (pkInputs || []).filter((r) => r.pkNo.trim() !== '');
+  const hasFreeIssues = Array.isArray(freeIssueStatusTable) && freeIssueStatusTable.length > 0;
+  const hasPicklists = activePkRows.length > 0;
+  const hasSummary = Array.isArray(buttonSummaryGroups) && buttonSummaryGroups.length > 0;
+
+  if (!hasFreeIssues && !hasPicklists && !hasSummary) {
+    throw new Error('No table data available to copy. Please load reports and generate picks first.');
+  }
+
+  const htmlSections: string[] = [];
+  const textSections: string[] = [];
+
+  // 1. FREE ISSUE TABLE (If present)
+  if (hasFreeIssues) {
+    let fiHtml = '<div style="margin-bottom:20px;">' +
+      '<div style="font-family:Calibri,Arial,sans-serif;font-size:12pt;font-weight:bold;margin-bottom:6px;color:#1E3A8A;">FREE ISSUE STATUS</div>' +
+      '<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11pt;border:1px solid #000000;">' +
+      '<thead>' +
+      '<tr style="background-color:#B8CCE4;font-weight:bold;text-align:center;">' +
+      '<th colspan="4" style="border:1px solid #000000;padding:4px 10px;">FREE ISSUE STATUS</th>' +
+      '</tr>' +
+      '<tr style="background-color:#F2F2F2;font-weight:bold;text-align:center;">' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">ORDER NO</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">FREE SKU</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">QTY</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">MRN NO</th>' +
+      '</tr>' +
+      '</thead>' +
+      '<tbody>';
+
+    const fiText = [
+      '=== FREE ISSUE STATUS ===',
+      ['ORDER NO', 'FREE SKU', 'QTY', 'MRN NO'].join('\t'),
+    ];
+
+    for (const r of freeIssueStatusTable) {
+      fiHtml += '<tr>' +
+        '<td style="border:1px solid #000000;padding:4px 10px;">' + r.orderNo + '</td>' +
+        '<td style="border:1px solid #000000;padding:4px 10px;">' + r.freeSku + '</td>' +
+        '<td style="border:1px solid #000000;padding:4px 10px;text-align:right;">' + r.qty + '</td>' +
+        '<td style="border:1px solid #000000;padding:4px 10px;">' + r.mrnNo + '</td>' +
+        '</tr>';
+      fiText.push([r.orderNo, r.freeSku, String(r.qty), r.mrnNo].join('\t'));
+    }
+
+    fiHtml += '</tbody></table></div>';
+    htmlSections.push(fiHtml);
+    textSections.push(fiText.join('\n'));
+  }
+
+  // 2. ACTIVE PICKLIST QUEUE TABLE
+  if (hasPicklists) {
+    let pkHtml = '<div style="margin-bottom:20px;">' +
+      '<div style="font-family:Calibri,Arial,sans-serif;font-size:12pt;font-weight:bold;margin-bottom:6px;color:#B45309;">ACTIVE PICKLIST QUEUE</div>' +
+      '<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11pt;border:1px solid #000000;">' +
+      '<thead>' +
+      '<tr style="background-color:#FFC000;font-weight:bold;text-align:center;">' +
+      '<th style="border:1px solid #000000;padding:4px 14px;">PK NO</th>' +
+      '<th style="border:1px solid #000000;padding:4px 14px;">QTY</th>' +
+      '<th style="border:1px solid #000000;padding:4px 14px;">ORDERS</th>' +
+      '</tr>' +
+      '</thead>' +
+      '<tbody>';
+
+    const pkText = [
+      '=== ACTIVE PICKLIST QUEUE ===',
+      ['PK NO', 'QTY', 'ORDERS'].join('\t'),
+    ];
+
+    for (const r of activePkRows) {
+      pkHtml += '<tr>' +
+        '<td style="border:1px solid #000000;padding:4px 14px;font-weight:600;">' + r.pkNo + '</td>' +
+        '<td style="border:1px solid #000000;padding:4px 14px;text-align:right;">' + (r.qty === '' ? 0 : r.qty) + '</td>' +
+        '<td style="border:1px solid #000000;padding:4px 14px;text-align:right;">' + (r.orders === '' ? 0 : r.orders) + '</td>' +
+        '</tr>';
+      pkText.push([r.pkNo, String(r.qty === '' ? 0 : r.qty), String(r.orders === '' ? 0 : r.orders)].join('\t'));
+    }
+
+    // Total row
+    pkHtml += '<tr style="background-color:#FFF2CC;font-weight:bold;">' +
+      '<td style="border:1px solid #000000;padding:4px 14px;">Total</td>' +
+      '<td style="border:1px solid #000000;padding:4px 14px;text-align:right;">' + (grandTotalQty === '' ? 0 : grandTotalQty) + '</td>' +
+      '<td style="border:1px solid #000000;padding:4px 14px;text-align:right;">' + (grandTotalOrders === '' ? 0 : grandTotalOrders) + '</td>' +
+      '</tr>';
+    pkText.push(['Total', String(grandTotalQty === '' ? 0 : grandTotalQty), String(grandTotalOrders === '' ? 0 : grandTotalOrders)].join('\t'));
+
+    pkHtml += '</tbody></table></div>';
+    htmlSections.push(pkHtml);
+    textSections.push(pkText.join('\n'));
+  }
+
+  // 3. ORDER LOAD SUMMARY TABLE (Email Ready)
+  if (hasSummary) {
+    let smHtml = '<div>' +
+      '<div style="font-family:Calibri,Arial,sans-serif;font-size:12pt;font-weight:bold;margin-bottom:6px;color:#15803D;">ORDER LOAD SUMMARY TABLE</div>' +
+      '<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11pt;border:1px solid #000000;">' +
+      '<thead>' +
+      '<tr style="background-color:#C4D79B;font-weight:bold;text-align:center;">' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">LOAD ID</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">ORDER NO</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">PICK QTY</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">SUM OF QTY</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">SUM OF ORDER COUNT</th>' +
+      '<th style="border:1px solid #000000;padding:4px 10px;">TRACKING NO</th>' +
+      '</tr>' +
+      '</thead>' +
+      '<tbody>';
+
+    const smText = [
+      '=== ORDER LOAD SUMMARY TABLE ===',
+      ['LOAD ID', 'ORDER NO', 'PICK QTY', 'SUM OF QTY', 'SUM OF ORDER COUNT', 'TRACKING NO'].join('\t'),
+    ];
+
+    for (const grp of buttonSummaryGroups) {
+      const span = grp.rows.length;
+      grp.rows.forEach((r, idx) => {
+        smHtml += '<tr>';
+        if (idx === 0) {
+          smHtml += '<td rowspan="' + span + '" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:600;">' + grp.loadId + '</td>';
+        }
+        smHtml += '<td style="border:1px solid #000000;padding:4px 10px;text-align:left;">' + r.orderNo + '</td>';
+        smHtml += '<td style="border:1px solid #000000;padding:4px 10px;text-align:right;">' + r.pickQty + '</td>';
+        if (idx === 0) {
+          smHtml += '<td rowspan="' + span + '" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:600;">' + grp.sumOfQty + '</td>';
+          smHtml += '<td rowspan="' + span + '" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:600;">' + grp.sumOfOrderCount + '</td>';
+        }
+        smHtml += '<td style="border:1px solid #000000;padding:4px 10px;text-align:left;">' + (r.trackingNo || '') + '</td>';
+        smHtml += '</tr>';
+
+        smText.push(
+          [
+            idx === 0 ? grp.loadId : '',
+            r.orderNo,
+            String(r.pickQty),
+            idx === 0 ? String(grp.sumOfQty) : '',
+            idx === 0 ? String(grp.sumOfOrderCount) : '',
+            r.trackingNo || '',
+          ].join('\t')
+        );
+      });
+    }
+
+    smHtml += '</tbody></table></div>';
+    htmlSections.push(smHtml);
+    textSections.push(smText.join('\n'));
+  }
+
+  const combinedHtml = '<div style="font-family:Calibri,Arial,sans-serif;">' + htmlSections.join('<br/><br/>') + '</div>';
+  const combinedText = textSections.join('\n\n');
+
+  if (navigator.clipboard && window.ClipboardItem) {
+    const item = new ClipboardItem({
+      'text/html': new Blob([combinedHtml], { type: 'text/html' }),
+      'text/plain': new Blob([combinedText], { type: 'text/plain' }),
+    });
+    await navigator.clipboard.write([item]);
+  } else {
+    await navigator.clipboard.writeText(combinedText);
+  }
+
+  return {
+    copiedFreeIssues: hasFreeIssues,
+    picklistCount: activePkRows.length,
+    summaryGroupCount: buttonSummaryGroups?.length || 0,
+  };
+}
+
 // ============================================================================
 // 7. Realistic Sample Data Generator for Instant Testing on Localhost
 // ============================================================================
