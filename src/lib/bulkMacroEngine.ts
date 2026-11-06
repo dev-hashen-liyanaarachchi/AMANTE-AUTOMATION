@@ -231,6 +231,32 @@ export function cleanFgmSize(val: unknown): string {
   return s;
 }
 
+/**
+ * Extracts a clean PO number from a raw PO string (e.g. from Col FF / Customer PO in Customer Order).
+ * - Strips leading "AMANTE-" prefix if present.
+ * - Extracts order number before dash: e.g. "M45567-amante" -> "M45567", "M52007-Wellawatta" -> "M52007".
+ * - If raw PO is empty / missing, falls back to defaultPONo (e.g. "I8853").
+ */
+export function extractCleanPONumber(rawPO: unknown, defaultPO: string): string {
+  let val = cleanString(rawPO).trim();
+  if (!val) {
+    return cleanString(defaultPO).trim() || 'NO_PO';
+  }
+
+  // Strip leading 'AMANTE-' or 'AMANTE ' if present
+  if (/^amante[-\s_]+/i.test(val)) {
+    val = val.replace(/^amante[-\s_]+/i, '').trim();
+  }
+
+  // Extract order number before dash (e.g. M45567-amante -> M45567, M52007-Wellawatta -> M52007)
+  const dashIdx = val.indexOf('-');
+  if (dashIdx > 0) {
+    val = val.substring(0, dashIdx).trim();
+  }
+
+  return val || cleanString(defaultPO).trim() || 'NO_PO';
+}
+
 // ============================================================================
 // Clean Inventory Data (VBA: Sub CleanInventoryData)
 // Step 1: Remove merged Row 1 if present
@@ -725,24 +751,37 @@ export function runBulkMacroProcess(
   let styleColIdx = -1;
   let sizeColIdx = -1;
 
-  // Auto-detect MRN format if headers contain reserved qty and due qty, or explicitly isMRN
+  // Auto-detect MRN format vs Customer Order format
   const hasReservedQty = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'reserved qty');
   const hasDueQty = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'due qty');
   const hasPartNo = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'part no');
-  const isMRNMode = isMRN || hasReservedQty || (hasPartNo && hasDueQty);
+  const hasSalesPartNo = orderHeaders.some((h) => {
+    const s = cleanString(h).toLowerCase();
+    return s.includes('sales part') || s === 'salespartno';
+  });
+  const hasCustomerPO = orderHeaders.some((h) => {
+    const s = cleanString(h).toLowerCase();
+    return s.includes('customer po') || s === 'customerpo';
+  });
+
+  // Only consider MRN mode if explicitly requested (isMRN === true), OR if file lacks Customer Order traits ('sales part no' / 'customer po') and has MRN traits ('due qty' + 'part no')
+  const isMRNMode = isMRN || (!hasSalesPartNo && !hasCustomerPO && hasDueQty && hasPartNo);
 
   orderHeaders.forEach((h, idx) => {
     const hLower = cleanString(h).toLowerCase().trim();
+    const hClean = hLower.replace(/[^a-z0-9]/g, '');
+
     if (isMRNMode) {
       if (
         hLower === 'part no' ||
         hLower === 'part number' ||
         hLower === 'sales part no' ||
-        hLower === 'sku'
+        hLower === 'sku' ||
+        hClean === 'partno'
       ) {
         if (partColIdx === -1) partColIdx = idx;
       }
-      if (hLower === 'reserved qty' || hLower === 'reserved quantity') {
+      if (hLower === 'reserved qty' || hLower === 'reserved quantity' || hClean === 'reservedqty') {
         qtyColIdx = idx;
       }
       if (hLower === 'style') {
@@ -755,8 +794,13 @@ export function runBulkMacroProcess(
         hLower === 'full po' ||
         hLower === 'po number' ||
         hLower === 'order number' ||
+        hLower === 'order no' ||
         hLower === 'po' ||
-        hLower === 'purchase order'
+        hLower === 'purchase order' ||
+        hLower.includes('customer po') ||
+        hClean === 'customerpo' ||
+        hClean === 'fullpo' ||
+        hClean === 'ponumber'
       ) {
         fullPOColIdx = idx;
       }
@@ -765,7 +809,9 @@ export function runBulkMacroProcess(
         hLower === 'sales part no' ||
         hLower === 'sales part' ||
         hLower === 'part no' ||
-        hLower === 'sku'
+        hLower === 'sku' ||
+        hClean === 'salespartno' ||
+        hClean === 'partno'
       ) {
         if (partColIdx === -1) partColIdx = idx;
       }
@@ -773,16 +819,33 @@ export function runBulkMacroProcess(
         hLower === 'reserved qty' ||
         hLower === 'pick qty' ||
         hLower === 'order qty' ||
-        hLower === 'qty'
+        hLower === 'qty' ||
+        hClean === 'reservedqty'
       ) {
         qtyColIdx = idx;
       }
       if (
+        hLower === 'customer po' ||
+        hLower === "customer's po" ||
+        hLower === 'customer po no' ||
+        hLower === 'customer po number' ||
+        hLower === 'customer order no' ||
+        hLower === 'customer order number' ||
         hLower === 'full po' ||
         hLower === 'po number' ||
         hLower === 'order number' ||
+        hLower === 'order no' ||
         hLower === 'po' ||
-        hLower === 'purchase order'
+        hLower === 'purchase order' ||
+        hLower.includes('customer po') ||
+        hClean === 'customerpo' ||
+        hClean === 'customerspo' ||
+        hClean === 'customerpono' ||
+        hClean === 'customerponumber' ||
+        hClean === 'customerorderno' ||
+        hClean === 'fullpo' ||
+        hClean === 'ponumber' ||
+        hClean === 'ordernumber'
       ) {
         fullPOColIdx = idx;
       }
@@ -802,7 +865,7 @@ export function runBulkMacroProcess(
   } else {
     if (partColIdx === -1) partColIdx = 7; // Col H
     if (qtyColIdx === -1) qtyColIdx = 6;   // Col G
-    if (fullPOColIdx === -1) fullPOColIdx = 161; // Col FF
+    if (fullPOColIdx === -1) fullPOColIdx = 161; // Col FF (162nd column, 0-indexed)
   }
 
   const rawMatchedItems: Array<{
@@ -823,6 +886,12 @@ export function runBulkMacroProcess(
 
     const salesPartNo = cleanString(row[partColIdx]);
     if (!salesPartNo) continue;
+
+    // Skip repeated header rows from merged multi-file uploads
+    const sLower = salesPartNo.toLowerCase();
+    if (sLower === 'sales part no' || sLower === 'sales part' || sLower === 'part no' || sLower === 'sku') {
+      continue;
+    }
 
     const reservedQty = cleanNumber(row[qtyColIdx]);
     if (reservedQty <= 0) continue;
@@ -845,19 +914,16 @@ export function runBulkMacroProcess(
       cleanFgmSize(row[4]) ||
       'NA';
 
-    let fullPO = fullPOColIdx >= 0 && row[fullPOColIdx] !== undefined ? cleanString(row[fullPOColIdx]) : '';
-    if (!fullPO) {
-      fullPO = defaultPONo || 'NO_PO';
+    // Extract PO: check fullPOColIdx, then Col 161 (Col FF), fallback to defaultPONo only if empty
+    let rawPO = '';
+    if (fullPOColIdx >= 0 && row[fullPOColIdx] !== undefined) {
+      rawPO = cleanString(row[fullPOColIdx]);
+    }
+    if (!rawPO && row[161] !== undefined) {
+      rawPO = cleanString(row[161]);
     }
 
-    // Extract PO number: remove anything after dash
-    let originalPO = fullPO;
-    const dashIdx = fullPO.indexOf('-');
-    if (dashIdx > 0) {
-      originalPO = fullPO.substring(0, dashIdx).trim();
-    } else {
-      originalPO = fullPO.trim();
-    }
+    const originalPO = extractCleanPONumber(rawPO, defaultPONo);
 
     rawMatchedItems.push({
       rowIdx: rowCounter++,

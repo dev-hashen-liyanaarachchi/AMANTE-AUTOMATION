@@ -805,21 +805,26 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
           </div>
 
           {/* Default PO input */}
-          <div className="flex items-center space-x-2">
-            <span className={`text-xs font-bold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-              {isMRN ? 'Default PO / MRN PO:' : 'Default PO:'}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:space-x-2">
+            <div className="flex items-center space-x-2">
+              <span className={`text-xs font-bold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {isMRN ? 'Default PO / MRN PO:' : 'Default PO:'}
+              </span>
+              <input
+                type="text"
+                value={defaultPONo}
+                onChange={(e) => setDefaultPONo(e.target.value)}
+                placeholder="e.g. I8853"
+                className={`w-28 px-3 py-1.5 rounded-xl border-2 text-xs font-bold transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                  isDark
+                    ? 'bg-slate-950 border-slate-700 text-white'
+                    : 'bg-slate-50 border-slate-300 text-slate-900 shadow-inner'
+                }`}
+              />
+            </div>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 italic">
+              (Auto-detects Col FF Order No; uses default only if empty)
             </span>
-            <input
-              type="text"
-              value={defaultPONo}
-              onChange={(e) => setDefaultPONo(e.target.value)}
-              placeholder="e.g. I8853"
-              className={`w-28 px-3 py-1.5 rounded-xl border-2 text-xs font-bold transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                isDark
-                  ? 'bg-slate-950 border-slate-700 text-white'
-                  : 'bg-slate-50 border-slate-300 text-slate-900 shadow-inner'
-              }`}
-            />
           </div>
         </div>
 
