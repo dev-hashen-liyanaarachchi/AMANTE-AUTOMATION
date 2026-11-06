@@ -648,9 +648,10 @@ export function runBulkMacroProcess(
     isMRP: boolean;
     isNewProcess: boolean;
     defaultPONo?: string;
+    isMRN?: boolean;
   }
 ): BulkWorkbookState {
-  const { isMRP, isNewProcess, defaultPONo = 'NO_ORDER' } = options;
+  const { isMRP, isNewProcess, defaultPONo = 'NO_ORDER', isMRN = false } = options;
 
   // 1. Clean Inventory Data and pre-aggregate lookups
   const { cleanedRows: cleanedInventory, invAggMap } = cleanInventoryData(rawInventory);
@@ -669,42 +670,109 @@ export function runBulkMacroProcess(
   // 3. Pre-build SKU Sheet Map
   const skuMap = buildSKUMap(rawSkuSheet);
 
-  // 4. Parse Customer Orders into intermediate list
-  // Col H: Sales Part No (idx 7)
-  // Col G: Reserved Qty (idx 6)
-  // Col FF: Full PO (idx 161)
+  // 4. Parse Customer Orders / MRN Pick Report into intermediate list
   let orderHeaderRow = 0;
-  for (let r = 0; r < Math.min(5, rawCustomerOrders.length); r++) {
-    const rowStr = rawCustomerOrders[r].join(' ').toLowerCase();
-    if (rowStr.includes('part') || rowStr.includes('qty') || rowStr.includes('order')) {
+  for (let r = 0; r < Math.min(10, rawCustomerOrders.length); r++) {
+    const rowStr = (rawCustomerOrders[r] || []).join(' ').toLowerCase();
+    if (
+      rowStr.includes('part no') ||
+      rowStr.includes('part description') ||
+      rowStr.includes('reserved qty') ||
+      rowStr.includes('sales part') ||
+      rowStr.includes('due qty') ||
+      rowStr.includes('order')
+    ) {
       orderHeaderRow = r;
       break;
     }
   }
 
   const orderHeaders = rawCustomerOrders[orderHeaderRow] || [];
-  let partColIdx = 7;   // Col H
-  let qtyColIdx = 6;    // Col G
-  let fullPOColIdx = 161; // Col FF
+  let partColIdx = -1;
+  let qtyColIdx = -1;
+  let fullPOColIdx = -1;
+  let styleColIdx = -1;
+  let sizeColIdx = -1;
+
+  // Auto-detect MRN format if headers contain reserved qty and due qty, or explicitly isMRN
+  const hasReservedQty = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'reserved qty');
+  const hasDueQty = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'due qty');
+  const hasPartNo = orderHeaders.some((h) => cleanString(h).toLowerCase() === 'part no');
+  const isMRNMode = isMRN || hasReservedQty || (hasPartNo && hasDueQty);
 
   orderHeaders.forEach((h, idx) => {
-    const hLower = cleanString(h).toLowerCase();
-    if (hLower === 'sales part no' || hLower === 'sales part' || hLower === 'part no' || hLower === 'sku') {
-      partColIdx = idx;
-    }
-    if (hLower === 'reserved qty' || hLower === 'pick qty' || hLower === 'order qty' || hLower === 'qty') {
-      qtyColIdx = idx;
-    }
-    if (
-      hLower === 'full po' ||
-      hLower === 'po number' ||
-      hLower === 'order number' ||
-      hLower === 'po' ||
-      hLower === 'purchase order'
-    ) {
-      fullPOColIdx = idx;
+    const hLower = cleanString(h).toLowerCase().trim();
+    if (isMRNMode) {
+      if (
+        hLower === 'part no' ||
+        hLower === 'part number' ||
+        hLower === 'sales part no' ||
+        hLower === 'sku'
+      ) {
+        if (partColIdx === -1) partColIdx = idx;
+      }
+      if (hLower === 'reserved qty' || hLower === 'reserved quantity') {
+        qtyColIdx = idx;
+      }
+      if (hLower === 'style') {
+        styleColIdx = idx;
+      }
+      if (hLower === 'size') {
+        sizeColIdx = idx;
+      }
+      if (
+        hLower === 'full po' ||
+        hLower === 'po number' ||
+        hLower === 'order number' ||
+        hLower === 'po' ||
+        hLower === 'purchase order'
+      ) {
+        fullPOColIdx = idx;
+      }
+    } else {
+      if (
+        hLower === 'sales part no' ||
+        hLower === 'sales part' ||
+        hLower === 'part no' ||
+        hLower === 'sku'
+      ) {
+        if (partColIdx === -1) partColIdx = idx;
+      }
+      if (
+        hLower === 'reserved qty' ||
+        hLower === 'pick qty' ||
+        hLower === 'order qty' ||
+        hLower === 'qty'
+      ) {
+        qtyColIdx = idx;
+      }
+      if (
+        hLower === 'full po' ||
+        hLower === 'po number' ||
+        hLower === 'order number' ||
+        hLower === 'po' ||
+        hLower === 'purchase order'
+      ) {
+        fullPOColIdx = idx;
+      }
+      if (hLower === 'style') {
+        styleColIdx = idx;
+      }
+      if (hLower === 'size') {
+        sizeColIdx = idx;
+      }
     }
   });
+
+  // Safe fallbacks if not resolved from header strings
+  if (isMRNMode) {
+    if (partColIdx === -1) partColIdx = 2; // Col C
+    if (qtyColIdx === -1) qtyColIdx = 11;  // Col L: Reserved Qty
+  } else {
+    if (partColIdx === -1) partColIdx = 7; // Col H
+    if (qtyColIdx === -1) qtyColIdx = 6;   // Col G
+    if (fullPOColIdx === -1) fullPOColIdx = 161; // Col FF
+  }
 
   const rawMatchedItems: Array<{
     rowIdx: number;
@@ -730,11 +798,23 @@ export function runBulkMacroProcess(
 
     // Lookup in SKU sheet (or fallback to row columns)
     const skuInfo = skuMap.get(salesPartNo);
-    const globalStyleCode = skuInfo?.globalStyleCode || cleanString(row[1]) || salesPartNo.split('-')[0] || 'NA';
-    const inventoryGtinNo = skuInfo?.inventoryGtinNo || cleanString(row[3]) || '0';
-    const fgmSize = skuInfo?.fgmSize || cleanString(row[4]) || 'NA';
+    const globalStyleCode =
+      skuInfo?.globalStyleCode ||
+      (styleColIdx >= 0 && cleanString(row[styleColIdx]) ? cleanString(row[styleColIdx]) : '') ||
+      cleanString(row[1]) ||
+      salesPartNo.split('-')[0] ||
+      'NA';
+    const inventoryGtinNo =
+      skuInfo?.inventoryGtinNo ||
+      cleanString(row[3]) ||
+      '0';
+    const fgmSize =
+      skuInfo?.fgmSize ||
+      (sizeColIdx >= 0 && cleanString(row[sizeColIdx]) ? cleanString(row[sizeColIdx]) : '') ||
+      cleanString(row[4]) ||
+      'NA';
 
-    let fullPO = row[fullPOColIdx] !== undefined ? cleanString(row[fullPOColIdx]) : '';
+    let fullPO = fullPOColIdx >= 0 && row[fullPOColIdx] !== undefined ? cleanString(row[fullPOColIdx]) : '';
     if (!fullPO) {
       fullPO = defaultPONo || 'NO_PO';
     }

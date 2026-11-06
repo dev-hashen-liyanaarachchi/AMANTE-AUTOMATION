@@ -155,6 +155,13 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       category: 'B2B Logistics',
     },
     {
+      id: 'mrn-bulk-pick',
+      name: 'MRN Pick Generator',
+      description: 'MRN reservation-based pick generator with Part No (Col C) & Reserved Qty (Col L) allocation, Style batching, BG=0 inventory filtering & bin packing.',
+      status: 'active',
+      category: 'B2B Logistics',
+    },
+    {
       id: 'ecom-inventory-check',
       name: 'ECOM Inventory Check',
       description: 'Customer & Sales Orders XLOOKUP match, SKU extraction, BG=0 inventory filtering, and stock allocation color coding.',
@@ -291,6 +298,17 @@ export function getModuleVisual(moduleId: string) {
         activeRing: 'ring-2 ring-indigo-500 shadow-indigo-500/40',
         textColor: 'text-indigo-400',
         borderColor: 'border-indigo-500',
+      };
+    case 'mrn-bulk-pick':
+      return {
+        icon: FileSpreadsheet,
+        name: 'MRN Pick Generator',
+        shortCode: 'MRN',
+        category: 'B2B Logistics',
+        badgeBg: 'bg-gradient-to-tr from-cyan-600 via-teal-600 to-emerald-700 text-white shadow-teal-500/30',
+        activeRing: 'ring-2 ring-teal-500 shadow-teal-500/40',
+        textColor: 'text-teal-400',
+        borderColor: 'border-teal-500',
       };
     case 'ecom-inventory-check':
       return {
@@ -1956,9 +1974,11 @@ export function App() {
                 Switch to AMANTE Automations
               </button>
             </div>
-          ) : selectedMacroId === 'amante-bulk' ? (
+          ) : selectedMacroId === 'amante-bulk' || selectedMacroId === 'mrn-bulk-pick' ? (
             <BulkMacroView
+              key={selectedMacroId}
               isDark={isDark}
+              mode={selectedMacroId === 'mrn-bulk-pick' ? 'mrn' : 'bulk'}
               masterMrpRows={workbook.mrp || []}
               mrpUpdatedAt={mrpLastSynced}
               mrpSource={mrpSource}

@@ -46,6 +46,7 @@ import {
 
 interface BulkMacroViewProps {
   isDark?: boolean;
+  mode?: 'bulk' | 'mrn';
   masterMrpRows?: string[][];
   mrpUpdatedAt?: string | null;
   mrpSource?: 'supabase' | 'local' | 'empty' | 'none';
@@ -60,6 +61,7 @@ interface BulkMacroViewProps {
 
 export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
   isDark = false,
+  mode = 'bulk',
   masterMrpRows = [],
   mrpUpdatedAt = null,
   mrpSource = 'none',
@@ -73,6 +75,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
 }) => {
   const safeMrpRows = Array.isArray(masterMrpRows) ? masterMrpRows : [];
   const safeSkuRows = Array.isArray(masterSkuRows) ? masterSkuRows : [];
+  const isMRN = mode === 'mrn';
   // Processing mode: normal, mrp, or new_process
   const [processMode, setProcessMode] = useState<'normal' | 'mrp' | 'new_process'>('new_process');
   const [defaultPONo, setDefaultPONo] = useState<string>('I8853');
@@ -159,11 +162,13 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
       setCustomerOrderRows(combined);
       setCustomerOrderFiles(newFileNames);
       showToast(
-        `Loaded ${files.length} Customer Order file(s). Total rows: ${(combined.length - 1).toLocaleString()}`,
+        isMRN
+          ? `Loaded ${files.length} MRN Report file(s). Total rows: ${(combined.length - 1).toLocaleString()}`
+          : `Loaded ${files.length} Customer Order file(s). Total rows: ${(combined.length - 1).toLocaleString()}`,
         'success'
       );
     } catch (err: any) {
-      showToast(`Error parsing Customer Order file: ${err.message}`, 'error');
+      showToast(`Error parsing ${isMRN ? 'MRN Report' : 'Customer Order'} file: ${err.message}`, 'error');
     } finally {
       if (customerOrderInputRef.current) customerOrderInputRef.current.value = '';
     }
@@ -208,7 +213,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
   // 4. Run Process Matching
   const handleRunProcess = () => {
     if (customerOrderRows.length <= 1) {
-      showToast('Please load Customer Order file(s) first!', 'error');
+      showToast(isMRN ? 'Please load MRN Pick Report file(s) first!' : 'Please load Customer Order file(s) first!', 'error');
       return;
     }
     if (inventoryRows.length <= 1) {
@@ -242,6 +247,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
             isMRP,
             isNewProcess,
             defaultPONo: defaultPONo.trim() || 'I8853',
+            isMRN,
           }
         );
 
@@ -255,7 +261,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
           : 'Normal Process';
 
         showToast(
-          `${modeLabel} Completed! Generated ${result.newCustomerOrder.length} lines across ${result.buttonSummary?.totalPOsCount || 0} POs (${result.buttonSummary?.basePOGroupsCount || 0} Base Groups). MRP Products: ${result.mrpFoundCount}`,
+          `${modeLabel} Completed! Generated ${result.newCustomerOrder.length} ${isMRN ? 'MRN pick ' : ''}lines across ${result.buttonSummary?.totalPOsCount || 0} POs (${result.buttonSummary?.basePOGroupsCount || 0} Base Groups). MRP Products: ${result.mrpFoundCount}`,
           'success'
         );
       } catch (err: any) {
@@ -292,7 +298,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
       const a = document.createElement('a');
       a.href = url;
       const baseName =
-        processedState.newCustomerOrder[0]?.originalPONo || 'AMANTE_BULK_PICK';
+        processedState.newCustomerOrder[0]?.originalPONo || (isMRN ? 'AMANTE_MRN_PICK' : 'AMANTE_BULK_PICK');
       const modeSuffix = mode === 'split_pos' ? 'SPLIT_POS' : 'COMBINED';
       a.download = `${baseName} - ${modeSuffix}_PACKAGE.zip`;
       document.body.appendChild(a);
@@ -588,7 +594,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
             <p className={`text-xs mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {processedState
                 ? `${processedState.newCustomerOrder.length.toLocaleString()} Allocated SKU Lines`
-                : 'Awaiting Customer Order'}
+                : isMRN ? 'Awaiting MRN Report' : 'Awaiting Customer Order'}
             </p>
           </div>
         </div>
@@ -725,9 +731,11 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
               <Upload className="w-4 h-4" />
               <span>
                 {customerOrderRows.length > 1
-                  ? `Orders: ${(customerOrderRows.length - 1).toLocaleString()} rows (${
+                  ? `${isMRN ? 'MRN' : 'Orders'}: ${(customerOrderRows.length - 1).toLocaleString()} rows (${
                       customerOrderFiles.length
                     } files)`
+                  : isMRN
+                  ? '1. Load MRN Pick Report (Multi)'
                   : '1. Load Customer Orders (Multi)'}
               </span>
             </button>
@@ -799,7 +807,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
           {/* Default PO input */}
           <div className="flex items-center space-x-2">
             <span className={`text-xs font-bold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-              Default PO:
+              {isMRN ? 'Default PO / MRN PO:' : 'Default PO:'}
             </span>
             <input
               type="text"
@@ -894,7 +902,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
               ) : (
                 <Play className="w-4 h-4 fill-white" />
               )}
-              <span>{isProcessing ? 'Processing Sales Data...' : 'Run Sales Matching'}</span>
+              <span>{isProcessing ? 'Processing Sales Data...' : isMRN ? 'Run MRN Sales Matching' : 'Run Sales Matching'}</span>
             </button>
           </div>
         </div>
@@ -1008,7 +1016,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
                   : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              NewCustomerOrder
+              {isMRN ? 'Allocated Pick Lines' : 'NewCustomerOrder'}
               {processedState?.newCustomerOrder && (
                 <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px]">
                   {processedState.newCustomerOrder.length}
