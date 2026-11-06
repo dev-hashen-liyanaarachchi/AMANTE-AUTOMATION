@@ -209,6 +209,28 @@ export function sanitizeFileName(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').trim();
 }
 
+/**
+ * Cleans size descriptions (e.g. '80cm (S)', '99-107 cm (L) Hip', '90 cm (36C)')
+ * to return standard clean FGM size: 'S', 'L', 'M', 'XL', '34D', '36C', etc.
+ */
+export function cleanFgmSize(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const s = String(val).trim();
+  if (!s || s === 'NA' || s === 'N/A') return '';
+
+  // Extract content inside parentheses: e.g. '80cm (S)' -> 'S', '99-107 cm (L) Hip' -> 'L', '90 cm (36C)' -> '36C'
+  const match = s.match(/\(([^)]+)\)/);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+
+  // Remove trailing 'Hip' if present (e.g. 'L Hip' -> 'L')
+  const hipMatch = s.match(/^([A-Za-z0-9]+)\s+Hip$/i);
+  if (hipMatch) return hipMatch[1].trim();
+
+  return s;
+}
+
 // ============================================================================
 // Clean Inventory Data (VBA: Sub CleanInventoryData)
 // Step 1: Remove merged Row 1 if present
@@ -355,6 +377,7 @@ export function buildSKUMap(skuSheet: string[][]): Map<string, SKUInfo> {
   let gtinIdx = 4;
   let styleIdx = 10;
   let sizeIdx = 14;
+  let sizeDescIdx = 15;
   let descIdx = 1;
   let brandIdx = 11;
   let colorIdx = 13;
@@ -365,8 +388,11 @@ export function buildSKUMap(skuSheet: string[][]): Map<string, SKUInfo> {
     if (headerLower.includes('salespartno') || headerLower === 'partno' || headerLower === 'sku') partIdx = idx;
     if (headerLower.includes('inventorygtinno') || headerLower === 'gtin' || headerLower.includes('salesgtinno')) gtinIdx = idx;
     if (headerLower.includes('globalstylecode') || headerLower === 'stylecode' || headerLower.includes('slstyle') || headerLower.includes('globalskucode')) styleIdx = idx;
-    if (headerLower.includes('fgmsize') || headerLower === 'size' || headerLower.includes('sizedescription')) sizeIdx = idx;
-    if (headerLower.includes('description')) descIdx = idx;
+    // Strictly prioritize Fgm Size (Col 14) over Size Description (Col 15)!
+    if (headerLower === 'fgmsize' || headerLower === 'fgmsizes') sizeIdx = idx;
+    else if (headerLower === 'size' && sizeIdx === 14) sizeIdx = idx;
+    else if (headerLower.includes('sizedescription') || headerLower === 'sizedesc') sizeDescIdx = idx;
+    if (headerLower.includes('description') && !headerLower.includes('size')) descIdx = idx;
     if (headerLower.includes('brandcode')) brandIdx = idx;
     if (headerLower.includes('colordescription')) colorIdx = idx;
     if (headerLower.includes('mrpwithtax') || headerLower === 'mrp') mrpIdx = idx;
@@ -378,10 +404,15 @@ export function buildSKUMap(skuSheet: string[][]): Map<string, SKUInfo> {
     const partNo = cleanString(row[partIdx]);
     if (!partNo) continue;
 
+    // Prefer Col 14 (Fgm Size) first, clean with cleanFgmSize. Fallback to Col 15 (Size Description) cleaned.
+    const rawFgm = cleanString(row[sizeIdx]);
+    const rawDesc = sizeDescIdx >= 0 ? cleanString(row[sizeDescIdx]) : '';
+    const cleanSize = cleanFgmSize(rawFgm) || cleanFgmSize(rawDesc) || rawFgm || 'NA';
+
     map.set(partNo, {
       globalStyleCode: cleanString(row[styleIdx]) || 'NA',
       inventoryGtinNo: cleanString(row[gtinIdx]) || '0',
-      fgmSize: cleanString(row[sizeIdx]) || 'NA',
+      fgmSize: cleanSize,
       description: cleanString(row[descIdx]),
       brandCode: cleanString(row[brandIdx]),
       colorDescription: cleanString(row[colorIdx]),
@@ -810,8 +841,8 @@ export function runBulkMacroProcess(
       '0';
     const fgmSize =
       skuInfo?.fgmSize ||
-      (sizeColIdx >= 0 && cleanString(row[sizeColIdx]) ? cleanString(row[sizeColIdx]) : '') ||
-      cleanString(row[4]) ||
+      (sizeColIdx >= 0 && cleanString(row[sizeColIdx]) ? cleanFgmSize(row[sizeColIdx]) : '') ||
+      cleanFgmSize(row[4]) ||
       'NA';
 
     let fullPO = fullPOColIdx >= 0 && row[fullPOColIdx] !== undefined ? cleanString(row[fullPOColIdx]) : '';
