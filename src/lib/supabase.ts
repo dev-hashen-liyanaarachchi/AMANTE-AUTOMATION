@@ -495,26 +495,30 @@ export async function fetchUsersFromDatabase(): Promise<AppUser[]> {
   const supabase = getSupabaseClient();
   if (!supabase) return [];
   try {
+    // Select all columns without assuming created_at exists
     const { data, error } = await supabase
       .from('app_users')
-      .select('*')
-      .order('created_at', { ascending: true });
+      .select('*');
 
     if (error) {
-      console.warn('Error fetching users from Supabase:', error.message);
+      console.error('Error fetching users from Supabase:', error.message);
       return [];
     }
-    return (data || []).map((u: any) => ({
+    const rows = data || [];
+    // Sort in memory by name
+    rows.sort((a: any, b: any) => (a.name || '').localeCompare(b.name || ''));
+
+    return rows.map((u: any) => ({
       id: u.id,
       email: u.email,
       name: u.name,
       role: u.role || 'user',
       password: u.password_hash,
       customerAccess: Array.isArray(u.customer_access) ? u.customer_access : ['AMANTE'],
-      createdAt: u.created_at,
+      createdAt: u.created_at || '',
     }));
   } catch (err) {
-    console.warn('Network error fetching users:', err);
+    console.error('Network error fetching users:', err);
     return [];
   }
 }
@@ -527,6 +531,10 @@ export async function addUserToDatabase(user: {
   customerAccess?: string[];
 }): Promise<AppUser> {
   const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase is not configured. Please enter credentials in Admin Settings.');
+  }
+
   const cleanEmail = user.email.trim().toLowerCase();
   const cleanName = user.name.trim();
   const cleanPass = user.password.trim();
@@ -534,64 +542,92 @@ export async function addUserToDatabase(user: {
   const customerAccess =
     user.customerAccess && user.customerAccess.length > 0 ? user.customerAccess : ['AMANTE'];
 
-  const generatedId =
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-          const r = (Math.random() * 16) | 0;
-          return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-        });
-
-  if (!supabase) {
-    throw new Error('Supabase is not configured. Please enter credentials in Admin Settings.');
-  }
-
-  // Check if an account already exists with this email to reuse their ID
-  let targetId = generatedId;
-  try {
-    const { data: existingUser } = await supabase
-      .from('app_users')
-      .select('id')
-      .eq('email', cleanEmail)
-      .maybeSingle();
-
-    if (existingUser?.id) {
-      targetId = existingUser.id;
-    }
-  } catch (err) {
-    console.warn('Check existing user warning:', err);
-  }
-
-  const { data, error } = await supabase
+  // Check if user already exists in public.app_users
+  const { data: existingUser, error: checkError } = await supabase
     .from('app_users')
-    .upsert(
-      {
-        id: targetId,
-        email: cleanEmail,
+    .select('id')
+    .eq('email', cleanEmail)
+    .maybeSingle();
+
+  if (checkError) {
+    console.error('Check user error:', checkError);
+    throw new Error(`Database query failed: ${checkError.message}`);
+  }
+
+  if (existingUser && existingUser.id) {
+    // User already exists: update credentials and details directly
+    const { data, error } = await supabase
+      .from('app_users')
+      .update({
         name: cleanName,
         password_hash: cleanPass,
         role: role,
         customer_access: customerAccess,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'email' }
-    )
+      })
+      .eq('id', existingUser.id)
+      .select('*');
+
+    if (error) {
+      console.error('Update user error:', error);
+      throw new Error(`Database update failed: ${error.message}`);
+    }
+
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    return {
+      id: row ? row.id : existingUser.id,
+      email: cleanEmail,
+      name: cleanName,
+      role: role,
+      password: cleanPass,
+      customerAccess: customerAccess,
+      createdAt: row?.created_at || new Date().toISOString(),
+    };
+  }
+
+  // Insert new user into public.app_users
+  // Only include columns that exist in the database: email, password_hash, name, role, customer_access
+  const insertPayload: any = {
+    email: cleanEmail,
+    password_hash: cleanPass,
+    name: cleanName,
+    role: role,
+    customer_access: customerAccess,
+  };
+
+  let { data, error } = await supabase
+    .from('app_users')
+    .insert(insertPayload)
     .select('*');
 
+  // If error mentions that id cannot be null, generate a standard UUID
+  if (error && error.message && error.message.toLowerCase().includes('id')) {
+    const genId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+          });
+    insertPayload.id = genId;
+    const retry = await supabase.from('app_users').insert(insertPayload).select('*');
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) {
-    console.error('Error saving user to Supabase:', error);
-    throw new Error(error.message);
+    console.error('Insert user error:', error);
+    throw new Error(`Database insert failed: ${error.message}`);
   }
 
   const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
 
   return {
-    id: row ? row.id : targetId,
-    email: row ? row.email : cleanEmail,
-    name: row ? row.name : cleanName,
-    role: row?.role || role,
+    id: row ? row.id : (insertPayload.id || 'db-user'),
+    email: cleanEmail,
+    name: cleanName,
+    role: role,
     password: cleanPass,
-    customerAccess: row?.customer_access || customerAccess,
+    customerAccess: customerAccess,
     createdAt: row?.created_at || new Date().toISOString(),
   };
 }

@@ -109,29 +109,8 @@ type SheetTabName =
   | 'MRP';
 
 interface StoredAccount extends AppUser {
-  password: string;
+  password?: string;
 }
-
-const DEFAULT_ACCOUNTS: StoredAccount[] = [
-  {
-    id: 'admin-1',
-    email: 'admin@efl3pl.com',
-    password: 'admin123',
-    name: 'EFL System Admin',
-    role: 'admin',
-    customerAccess: ['ALL'],
-    createdAt: '2026-01-01',
-  },
-  {
-    id: 'user-1',
-    email: 'user@efl3pl.com',
-    password: 'user123',
-    name: 'Amante Operations',
-    role: 'user',
-    customerAccess: ['AMANTE'],
-    createdAt: '2026-01-01',
-  },
-];
 
 interface CustomerModule {
   id: string;
@@ -377,26 +356,8 @@ const STORAGE_KEY_LAST_ACTIVE = 'efl_last_activity_time';
 export function App() {
   const [sessionNotice, setSessionNotice] = useState<string>('');
 
-  const [accounts, setAccounts] = useState<StoredAccount[]>(() => {
-    const saved = localStorage.getItem('efl_stored_accounts');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return DEFAULT_ACCOUNTS;
-      }
-    }
-    return DEFAULT_ACCOUNTS;
-  });
-
-  // Automatically keep local accounts synchronized in localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('efl_stored_accounts', JSON.stringify(accounts));
-    } catch (e) {
-      console.warn('Could not save accounts to localStorage:', e);
-    }
-  }, [accounts]);
+  // 100% DB-driven user accounts (no mock, no localstorage cache)
+  const [accounts, setAccounts] = useState<AppUser[]>([]);
 
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
     const saved = localStorage.getItem('efl_active_user');
@@ -620,34 +581,12 @@ export function App() {
         console.warn('Silent customer DB load error:', err);
       }
 
-      // 2. Live Fetch Users from Supabase Cloud DB (merge with local accounts)
+      // 2. Live Fetch Users 100% directly from Supabase Cloud DB
       try {
         const dbUsers = await fetchUsersFromDatabase();
-        if (dbUsers.length > 0) {
-          setAccounts((prev) => {
-            const merged = [...prev];
-            for (const u of dbUsers) {
-              const idx = merged.findIndex((a) => a.email.toLowerCase() === u.email.toLowerCase());
-              const accObj: StoredAccount = {
-                id: u.id,
-                email: u.email,
-                password: u.password || (idx >= 0 ? merged[idx].password : 'admin123'),
-                name: u.name,
-                role: u.role,
-                customerAccess: u.customerAccess,
-                createdAt: u.createdAt || new Date().toISOString(),
-              };
-              if (idx >= 0) {
-                merged[idx] = accObj;
-              } else {
-                merged.push(accObj);
-              }
-            }
-            return merged;
-          });
-        }
+        setAccounts(dbUsers);
       } catch (err) {
-        console.warn('Silent users DB load error:', err);
+        console.error('Database load error:', err);
       }
 
       // 3. Live Fetch MRP Master DB
@@ -728,7 +667,7 @@ export function App() {
     setBusyText('Authenticating with Supabase Database...');
 
     try {
-      // Step 1: Live DB authentication against Supabase app_users table
+      // Authenticate directly against Supabase app_users table (No mock fallback!)
       const dbUser = await authenticateUserWithDatabase(loginEmail, loginPassword);
       if (dbUser) {
         const safeUser: AppUser = {
@@ -747,27 +686,7 @@ export function App() {
         return;
       }
 
-      // Step 2: Fallback to accounts cache
-      const found = accounts.find(
-        (a) => a.email.toLowerCase() === loginEmail.trim().toLowerCase() && a.password === loginPassword
-      );
-      if (!found) {
-        setLoginError('Invalid email or password. Please verify credentials or database records.');
-        return;
-      }
-      const safeUser: AppUser = {
-        id: found.id,
-        email: found.email,
-        name: found.name,
-        role: found.role,
-        customerAccess: found.customerAccess,
-        createdAt: new Date().toISOString(),
-      };
-      setCurrentUser(safeUser);
-      localStorage.setItem('efl_active_user', JSON.stringify(safeUser));
-      localStorage.setItem(STORAGE_KEY_LAST_ACTIVE, Date.now().toString());
-      lastRecordedActivityRef.current = Date.now();
-      notify('success', `Welcome back, ${safeUser.name}!`);
+      setLoginError('Invalid work email or password. User record not found in Supabase Database.');
     } catch (err: any) {
       setLoginError(`Authentication error: ${err?.message || err}`);
     } finally {
@@ -1389,27 +1308,12 @@ export function App() {
     }
 
     setIsBusy(true);
-    setBusyText('Saving User to Supabase Cloud Database...');
+    setBusyText('Saving User directly to Supabase DB...');
 
     const cleanEmail = newUserEmail.trim().toLowerCase();
     const cleanName = newUserName.trim();
     const cleanPass = newUserPassword.trim();
     const customerAccess = newUserCustomer === 'ALL' ? ['ALL'] : [newUserCustomer];
-
-    const localId =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : 'usr-' + Date.now();
-
-    const newAcc: StoredAccount = {
-      id: localId,
-      email: cleanEmail,
-      password: cleanPass,
-      name: cleanName,
-      role: newUserRole,
-      customerAccess,
-      createdAt: new Date().toISOString(),
-    };
 
     try {
       const created = await addUserToDatabase({
@@ -1420,25 +1324,18 @@ export function App() {
         customerAccess,
       });
 
-      newAcc.id = created.id;
-      newAcc.createdAt = created.createdAt || newAcc.createdAt;
+      // Fetch fresh users directly from Supabase DB!
+      const freshUsers = await fetchUsersFromDatabase();
+      setAccounts(freshUsers);
 
-      setAccounts((prev) => [...prev.filter((a) => a.email.toLowerCase() !== cleanEmail), newAcc]);
       setNewUserEmail('');
       setNewUserPassword('');
       setNewUserName('');
-      notify('success', `Saved & Synced user "${cleanName}" (${newUserRole.toUpperCase()}) to Supabase DB!`);
+      notify('success', `User account "${created.name}" saved directly to Supabase DB!`);
     } catch (err: any) {
-      console.warn('Supabase DB error saving user:', err);
-      // Fallback: save to local accounts cache so user is immediately usable!
-      setAccounts((prev) => [...prev.filter((a) => a.email.toLowerCase() !== cleanEmail), newAcc]);
-      setNewUserEmail('');
-      setNewUserPassword('');
-      setNewUserName('');
-      notify(
-        'info',
-        `Account saved locally for login. (Supabase Notice: ${err?.message || err})`
-      );
+      console.error('Supabase DB error saving user:', err);
+      // DO NOT fallback or mock save to local state!
+      notify('error', `Failed to save in Supabase DB: ${err?.message || err}`);
     } finally {
       setIsBusy(false);
       setBusyText('');
@@ -1447,22 +1344,22 @@ export function App() {
 
   const handleDeleteAccount = async (id: string) => {
     if (accounts.length <= 1) {
-      notify('error', 'Cannot delete the only remaining admin account.');
+      notify('error', 'Cannot delete the only remaining user account.');
       return;
     }
     const target = accounts.find((a) => a.id === id);
-    if (!window.confirm(`Delete user account "${target?.name || id}"?`)) return;
+    if (!window.confirm(`Delete user account "${target?.name || id}" directly from Supabase Database?`)) return;
 
     setIsBusy(true);
-    setBusyText('Deleting user from Supabase Cloud Database...');
+    setBusyText('Deleting user directly from Supabase DB...');
     try {
       await deleteUserFromDatabase(id);
-      setAccounts((prev) => prev.filter((a) => a.id !== id));
-      notify('info', 'User deleted from Supabase DB.');
+      const freshUsers = await fetchUsersFromDatabase();
+      setAccounts(freshUsers);
+      notify('info', `User account deleted directly from Supabase DB.`);
     } catch (err: any) {
-      console.warn('DB delete error:', err);
-      setAccounts((prev) => prev.filter((a) => a.id !== id));
-      notify('info', `User removed locally. (Supabase notice: ${err?.message || err})`);
+      console.error('DB delete error:', err);
+      notify('error', `Failed to delete from Supabase DB: ${err?.message || err}`);
     } finally {
       setIsBusy(false);
       setBusyText('');
