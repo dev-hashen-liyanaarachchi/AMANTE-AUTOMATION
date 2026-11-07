@@ -990,6 +990,134 @@ export async function executeExportPickSheets(state: WorkbookState): Promise<str
 // ============================================================================
 // 5. ProcessAndExportMRP() Port - Allocates Pick IDs in MRP & Exports per PK ID
 // ============================================================================
+export async function buildAllocatedMrpWorkbooks(
+  state: WorkbookState
+): Promise<Array<{ wb: ExcelJS.Workbook; fileName: string; pkId: string }>> {
+  if (!state.mrp || state.mrp.length <= 1 || !state.summary || state.summary.length === 0) {
+    return [];
+  }
+
+  // Clone MRP rows and clear Column N (index 13: PICK ID) completely just like VBA
+  const mrpData = state.mrp.map((row, idx) => {
+    const cloned = [...row];
+    while (cloned.length < 14) cloned.push('');
+    if (idx >= 1) cloned[13] = '';
+    else cloned[13] = 'PICK ID';
+    return cloned;
+  });
+
+  const mrpGtinMap = new Map<string, number[]>();
+  const mrpItemMap = new Map<string, number[]>();
+
+  for (let rMrp = 1; rMrp < mrpData.length; rMrp++) {
+    const cleanGtin = cleanSKU(mrpData[rMrp][1]);
+    if (cleanGtin !== '') {
+      if (!mrpGtinMap.has(cleanGtin)) {
+        mrpGtinMap.set(cleanGtin, [rMrp]);
+      } else {
+        mrpGtinMap.get(cleanGtin)!.push(rMrp);
+      }
+    }
+
+    const itemKey = makeItemKey(
+      mrpData[rMrp][3],
+      mrpData[rMrp][5],
+      mrpData[rMrp][6]
+    );
+    if (itemKey !== '') {
+      if (!mrpItemMap.has(itemKey)) {
+        mrpItemMap.set(itemKey, [rMrp]);
+      } else {
+        mrpItemMap.get(itemKey)!.push(rMrp);
+      }
+    }
+  }
+
+  const uniquePks = new Set<string>();
+  for (const sRow of state.summary) {
+    const statusVal = String(sRow.values[8] ?? '').trim();
+    const pickIdVal = String(sRow.values[10] ?? '').trim();
+    if (pickIdVal !== '' && statusVal.toLowerCase() === 'ok') {
+      uniquePks.add(pickIdVal);
+    }
+  }
+
+  if (uniquePks.size === 0) {
+    return [];
+  }
+
+  for (const sRow of state.summary) {
+    const statusVal = String(sRow.values[8] ?? '').trim();
+    const pickIdVal = String(sRow.values[10] ?? '').trim();
+    const gtinVal = String(sRow.values[1] ?? '').trim();
+    const pQty = Number(sRow.values[5] ?? 0) || 0;
+    const itmColor = sRow.values[2];
+    const itmSize = sRow.values[3];
+    const itmStyle = sRow.values[4];
+
+    const cleanGtin = cleanSKU(gtinVal);
+    const itemKey = makeItemKey(itmStyle, itmColor, itmSize);
+
+    if (pickIdVal !== '' && pQty > 0 && statusVal.toLowerCase() === 'ok') {
+      if (uniquePks.has(pickIdVal)) {
+        let rColl = cleanGtin ? mrpGtinMap.get(cleanGtin) : undefined;
+        if (!rColl && itemKey) {
+          rColl = mrpItemMap.get(itemKey);
+        }
+
+        if (rColl) {
+          let allocatedCount = 0;
+          for (const rMrp of rColl) {
+            if (String(mrpData[rMrp][13] ?? '').trim() === '') {
+              mrpData[rMrp][13] = pickIdVal;
+              allocatedCount++;
+              if (allocatedCount >= pQty) break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const timestamp = formatTimestamp();
+  const workbooks: Array<{ wb: ExcelJS.Workbook; fileName: string; pkId: string }> = [];
+
+  for (const activePk of uniquePks) {
+    const matchingRows = mrpData.slice(1).filter((r) => String(r[13] ?? '').trim() === activePk);
+    if (matchingRows.length > 0) {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Sheet1');
+      const headerRow = ws.addRow([...mrpData[0].slice(0, 13), 'PICK ID']);
+      for (let c = 1; c <= 14; c++) {
+        const cell = headerRow.getCell(c);
+        cell.font = { bold: true };
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFDCE6F1' },
+        };
+        cell.border = THIN_BORDER;
+      }
+
+      for (const mRow of matchingRows) {
+        const added = ws.addRow([...mRow.slice(0, 13), activePk]);
+        for (let c = 1; c <= 14; c++) {
+          added.getCell(c).border = THIN_BORDER;
+        }
+      }
+
+      ws.columns.forEach((col) => {
+        col.width = 18;
+      });
+
+      const fileName = `${activePk} MRP ${timestamp}.xlsx`;
+      workbooks.push({ wb, fileName, pkId: activePk });
+    }
+  }
+
+  return workbooks;
+}
+
 export async function executeProcessAndExportMRP(state: WorkbookState): Promise<{
   updatedMrp: string[][];
   exportedFiles: string[];

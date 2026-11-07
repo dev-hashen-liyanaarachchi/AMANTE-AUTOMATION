@@ -1443,7 +1443,7 @@ export async function exportBulkWorkbooksZip(
   return await zip.generateAsync({ type: 'blob' });
 }
 
-function addStyledButtonSheet(wb: ExcelJS.Workbook, summary: BulkButtonSummary | null) {
+export function addStyledButtonSheet(wb: ExcelJS.Workbook, summary: BulkButtonSummary | null) {
   if (!summary || summary.rows.length === 0) return;
 
   const ws = wb.addWorksheet('Button');

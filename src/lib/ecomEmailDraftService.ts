@@ -1,10 +1,19 @@
 import {
   WorkbookState,
   buildPickAndQrWorkbooks,
+  buildAllocatedMrpWorkbooks,
   ButtonSummaryGroup,
   FreeIssueStatusRow,
   PkInputRow,
 } from './darazMacroEngine';
+import {
+  buildMimeEmlBlob,
+  downloadEmlFile,
+  EMAIL_STYLES,
+  EmlAttachment,
+} from './emlDraftService';
+
+export { downloadEmlFile };
 
 export interface EcomEmailSettings {
   to: string;
@@ -16,7 +25,8 @@ export interface EcomEmailSettings {
 export const DEFAULT_ECOM_EMAIL_SETTINGS: EcomEmailSettings = {
   to: '',
   cc: '',
-  greeting: "Dear All,\n\nPlease find the attached Amante ECOM Pick sheets and order load summary below for today's dispatch:",
+  greeting:
+    "Dear All,\n\nPlease find the attached Amante ECOM Pick sheets, QR barcodes, allocated MRP sheets, and order load summary below for today's dispatch:",
   customSubjectPrefix: 'ECOM Pick',
 };
 
@@ -76,7 +86,8 @@ export function generateEcomEmailSubject(state: WorkbookState, prefix = 'ECOM Pi
 }
 
 /**
- * Builds professional styled HTML tables for Email Body matching Outlook requirements.
+ * Builds professional styled HTML tables for Email Body matching corporate Outlook standards.
+ * Refined, compact typography, subtle borders, and executive slate/navy palette.
  */
 export function buildEcomEmailHtml(options: {
   greeting: string;
@@ -86,7 +97,14 @@ export function buildEcomEmailHtml(options: {
   buttonSummaryGroups: ButtonSummaryGroup[];
   freeIssueStatusTable: FreeIssueStatusRow[];
 }): string {
-  const { greeting, pkInputs, grandTotalQty, grandTotalOrders, buttonSummaryGroups, freeIssueStatusTable } = options;
+  const {
+    greeting,
+    pkInputs,
+    grandTotalQty,
+    grandTotalOrders,
+    buttonSummaryGroups,
+    freeIssueStatusTable,
+  } = options;
 
   const activePkRows = (pkInputs || []).filter((r) => r.pkNo.trim() !== '');
   const hasFreeIssues = Array.isArray(freeIssueStatusTable) && freeIssueStatusTable.length > 0;
@@ -98,65 +116,68 @@ export function buildEcomEmailHtml(options: {
     .replace(/\r\n/g, '<br/>')
     .replace(/\n/g, '<br/>');
 
-  let body = `<div style="font-family:Calibri,Arial,Helvetica,sans-serif;font-size:11pt;color:#1e293b;line-height:1.5;">`;
-  body += `<p style="margin-bottom:16px;font-size:11pt;">${greetingHtml}</p>`;
+  let body = `<div style="${EMAIL_STYLES.container}">`;
+  body += `<p style="${EMAIL_STYLES.greeting}">${greetingHtml}</p>`;
 
   // 1. FREE ISSUE STATUS TABLE (If exists)
   if (hasFreeIssues) {
-    body += `<div style="margin-bottom:20px;">`;
-    body += `<div style="font-size:11pt;font-weight:bold;margin-bottom:6px;color:#1e3a8a;">FREE ISSUE STATUS</div>`;
-    body += `<table style="border-collapse:collapse;font-size:10.5pt;border:1px solid #000000;margin-bottom:12px;">
+    body += `<div style="margin-bottom:16px;">`;
+    body += `<div style="${EMAIL_STYLES.sectionTitle}">FREE ISSUE STATUS</div>`;
+    body += `<table style="${EMAIL_STYLES.tableCompact}">
       <thead>
-        <tr style="background-color:#B8CCE4;font-weight:bold;text-align:center;">
-          <th colspan="4" style="border:1px solid #000000;padding:5px 12px;">FREE ISSUE STATUS</th>
-        </tr>
-        <tr style="background-color:#F2F2F2;font-weight:bold;text-align:center;">
-          <th style="border:1px solid #000000;padding:5px 12px;">ORDER NO</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">FREE SKU</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">QTY</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">MRN NO</th>
+        <tr>
+          <th style="${EMAIL_STYLES.thNavy}">ORDER NO</th>
+          <th style="${EMAIL_STYLES.thNavy}">FREE SKU</th>
+          <th style="${EMAIL_STYLES.thNavy}">QTY</th>
+          <th style="${EMAIL_STYLES.thNavy}">MRN NO</th>
         </tr>
       </thead>
       <tbody>`;
 
-    for (const r of freeIssueStatusTable) {
-      body += `<tr>
-        <td style="border:1px solid #000000;padding:4px 10px;">${r.orderNo}</td>
-        <td style="border:1px solid #000000;padding:4px 10px;">${r.freeSku}</td>
-        <td style="border:1px solid #000000;padding:4px 10px;text-align:right;">${r.qty}</td>
-        <td style="border:1px solid #000000;padding:4px 10px;">${r.mrnNo}</td>
+    freeIssueStatusTable.forEach((r, idx) => {
+      const bg = idx % 2 === 1 ? 'background-color:#F8FAFC;' : 'background-color:#FFFFFF;';
+      body += `<tr style="${bg}">
+        <td style="${EMAIL_STYLES.tdBold}">${r.orderNo}</td>
+        <td style="${EMAIL_STYLES.td}">${r.freeSku}</td>
+        <td style="${EMAIL_STYLES.tdNum}">${r.qty}</td>
+        <td style="${EMAIL_STYLES.td}">${r.mrnNo || '-'}</td>
       </tr>`;
-    }
+    });
     body += `</tbody></table></div>`;
   }
 
   // 2. ACTIVE PICKLIST QUEUE TABLE
   if (hasPicklists) {
-    body += `<div style="margin-bottom:20px;">`;
-    body += `<div style="font-size:11pt;font-weight:bold;margin-bottom:6px;color:#1e3a8a;">ACTIVE PICKLIST QUEUE</div>`;
-    body += `<table style="border-collapse:collapse;font-size:10.5pt;border:1px solid #000000;margin-bottom:12px;">
+    body += `<div style="margin-bottom:16px;">`;
+    body += `<div style="${EMAIL_STYLES.sectionTitle}">ACTIVE PICKLIST QUEUE</div>`;
+    body += `<table style="${EMAIL_STYLES.tableCompact}">
       <thead>
-        <tr style="background-color:#DCE6F1;font-weight:bold;text-align:center;">
-          <th style="border:1px solid #000000;padding:5px 14px;">PK NUMBER</th>
-          <th style="border:1px solid #000000;padding:5px 14px;">PICK QTY</th>
-          <th style="border:1px solid #000000;padding:5px 14px;">ORDERS</th>
+        <tr>
+          <th style="${EMAIL_STYLES.thSlate}">PK NUMBER</th>
+          <th style="${EMAIL_STYLES.thSlate}">PICK QTY</th>
+          <th style="${EMAIL_STYLES.thSlate}">ORDERS</th>
         </tr>
       </thead>
       <tbody>`;
 
-    for (const r of activePkRows) {
-      body += `<tr>
-        <td style="border:1px solid #000000;padding:4px 12px;font-weight:600;">${r.pkNo}</td>
-        <td style="border:1px solid #000000;padding:4px 12px;text-align:right;">${r.qty ?? 0}</td>
-        <td style="border:1px solid #000000;padding:4px 12px;text-align:right;">${r.orders ?? 0}</td>
+    activePkRows.forEach((r, idx) => {
+      const bg = idx % 2 === 1 ? 'background-color:#F8FAFC;' : 'background-color:#FFFFFF;';
+      body += `<tr style="${bg}">
+        <td style="${EMAIL_STYLES.tdBold}">${r.pkNo}</td>
+        <td style="${EMAIL_STYLES.tdNum}">${Number(r.qty ?? 0).toLocaleString()}</td>
+        <td style="${EMAIL_STYLES.tdNum}">${Number(r.orders ?? 0).toLocaleString()}</td>
       </tr>`;
-    }
+    });
 
     // Grand Total Row
-    body += `<tr style="background-color:#FDE9D9;font-weight:bold;">
-      <td style="border:1px solid #000000;padding:5px 12px;">TOTAL PICK SUMMARY</td>
-      <td style="border:1px solid #000000;padding:5px 12px;text-align:right;">${grandTotalQty !== '' ? grandTotalQty : 0}</td>
-      <td style="border:1px solid #000000;padding:5px 12px;text-align:right;">${grandTotalOrders !== '' ? grandTotalOrders : 0}</td>
+    body += `<tr style="${EMAIL_STYLES.totalRow}">
+      <td style="${EMAIL_STYLES.tdBold}">TOTAL PICK SUMMARY</td>
+      <td style="${EMAIL_STYLES.tdNum};font-weight:700;">${
+      grandTotalQty !== '' ? Number(grandTotalQty).toLocaleString() : 0
+    }</td>
+      <td style="${EMAIL_STYLES.tdNum};font-weight:700;">${
+      grandTotalOrders !== '' ? Number(grandTotalOrders).toLocaleString() : 0
+    }</td>
     </tr>`;
 
     body += `</tbody></table></div>`;
@@ -164,17 +185,17 @@ export function buildEcomEmailHtml(options: {
 
   // 3. ORDER LOAD SUMMARY TABLE (Merged cells & totals)
   if (hasSummary) {
-    body += `<div style="margin-bottom:20px;">`;
-    body += `<div style="font-size:11pt;font-weight:bold;margin-bottom:6px;color:#1e3a8a;">ORDER LOAD SUMMARY TABLE</div>`;
-    body += `<table style="border-collapse:collapse;font-size:10.5pt;border:1px solid #000000;margin-bottom:12px;">
+    body += `<div style="margin-bottom:16px;">`;
+    body += `<div style="${EMAIL_STYLES.sectionTitle}">ORDER LOAD SUMMARY TABLE</div>`;
+    body += `<table style="${EMAIL_STYLES.table}">
       <thead>
-        <tr style="background-color:#C4D79B;font-weight:bold;text-align:center;">
-          <th style="border:1px solid #000000;padding:5px 12px;">LOAD ID</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">ORDER NO</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">PICK QTY</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">SUM OF QTY</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">SUM OF ORDER COUNT</th>
-          <th style="border:1px solid #000000;padding:5px 12px;">TRACKING NO</th>
+        <tr>
+          <th style="${EMAIL_STYLES.thNavy}">LOAD ID</th>
+          <th style="${EMAIL_STYLES.thNavy}">ORDER NO</th>
+          <th style="${EMAIL_STYLES.thNavy}">PICK QTY</th>
+          <th style="${EMAIL_STYLES.thNavy}">SUM OF QTY</th>
+          <th style="${EMAIL_STYLES.thNavy}">SUM OF ORDERS</th>
+          <th style="${EMAIL_STYLES.thNavy}">TRACKING NO</th>
         </tr>
       </thead>
       <tbody>`;
@@ -182,17 +203,18 @@ export function buildEcomEmailHtml(options: {
     for (const grp of buttonSummaryGroups) {
       const span = grp.rows.length;
       grp.rows.forEach((r, idx) => {
-        body += `<tr>`;
+        const bg = idx % 2 === 1 ? 'background-color:#F8FAFC;' : 'background-color:#FFFFFF;';
+        body += `<tr style="${bg}">`;
         if (idx === 0) {
-          body += `<td rowspan="${span}" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:bold;background-color:#FAFAFA;">${grp.loadId}</td>`;
+          body += `<td rowspan="${span}" style="${EMAIL_STYLES.tdBold};text-align:center;vertical-align:middle;background-color:#F1F5F9;">${grp.loadId}</td>`;
         }
-        body += `<td style="border:1px solid #000000;padding:4px 10px;text-align:left;">${r.orderNo}</td>`;
-        body += `<td style="border:1px solid #000000;padding:4px 10px;text-align:right;">${r.pickQty}</td>`;
+        body += `<td style="${EMAIL_STYLES.td}">${r.orderNo}</td>`;
+        body += `<td style="${EMAIL_STYLES.tdNum}">${Number(r.pickQty ?? 0).toLocaleString()}</td>`;
         if (idx === 0) {
-          body += `<td rowspan="${span}" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:bold;background-color:#FAFAFA;">${grp.sumOfQty}</td>`;
-          body += `<td rowspan="${span}" style="border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-weight:bold;background-color:#FAFAFA;">${grp.sumOfOrderCount}</td>`;
+          body += `<td rowspan="${span}" style="${EMAIL_STYLES.tdNum};text-align:center;vertical-align:middle;font-weight:700;background-color:#F1F5F9;">${Number(grp.sumOfQty ?? 0).toLocaleString()}</td>`;
+          body += `<td rowspan="${span}" style="${EMAIL_STYLES.tdNum};text-align:center;vertical-align:middle;font-weight:700;background-color:#F1F5F9;">${Number(grp.sumOfOrderCount ?? 0).toLocaleString()}</td>`;
         }
-        body += `<td style="border:1px solid #000000;padding:4px 10px;text-align:left;">${r.trackingNo || '-'}</td>`;
+        body += `<td style="${EMAIL_STYLES.td}">${r.trackingNo || '-'}</td>`;
         body += `</tr>`;
       });
     }
@@ -201,11 +223,10 @@ export function buildEcomEmailHtml(options: {
   }
 
   // Footer / Signature
-  body += `<br/>`;
-  body += `<div style="font-size:10.5pt;color:#334155;">`;
+  body += `<div style="${EMAIL_STYLES.footer}">`;
   body += `Best Regards,<br/>`;
-  body += `<strong>EFL 3PL Logistics Operations Team</strong><br/>`;
-  body += `<span style="font-size:9.5pt;color:#64748b;">Generated via Amante Automation Portal</span>`;
+  body += `<strong style="color:#0f172a;">EFL 3PL Logistics Operations Team</strong><br/>`;
+  body += `<span style="${EMAIL_STYLES.footerBrand}">Generated via Amante Automation Portal</span>`;
   body += `</div>`;
   body += `</div>`;
 
@@ -213,58 +234,19 @@ export function buildEcomEmailHtml(options: {
 }
 
 /**
- * Converts ArrayBuffer to Base64 safely avoiding call stack limits.
- */
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  const len = bytes.byteLength;
-  const chunkSize = 8192;
-  for (let i = 0; i < len; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, len));
-    binary += String.fromCharCode.apply(null, chunk as unknown as number[]);
-  }
-  return btoa(binary);
-}
-
-/**
- * Chunks a base64 string into 76 characters per line (RFC 2045 standard).
- */
-function chunkBase64(b64: string): string {
-  let res = '';
-  for (let i = 0; i < b64.length; i += 76) {
-    res += b64.substring(i, i + 76) + '\r\n';
-  }
-  return res;
-}
-
-/**
- * Encodes Subject header using RFC 2047 UTF-8 Base64 if needed.
- */
-function encodeMimeSubject(subject: string): string {
-  if (/^[\x20-\x7E]+$/.test(subject)) {
-    return subject;
-  }
-  const utf8Bytes = new TextEncoder().encode(subject);
-  let binary = '';
-  for (let i = 0; i < utf8Bytes.length; i++) {
-    binary += String.fromCharCode(utf8Bytes[i]);
-  }
-  return `=?UTF-8?B?${btoa(binary)}?=`;
-}
-
-/**
  * Generates an RFC-822 .eml draft file containing:
  * - Pre-configured To, CC
  * - Auto-generated Subject
  * - X-Unsent: 1 (Opens directly in Outlook Compose/Draft mode)
- * - Rich HTML formatted table body with greetings
- * - Generated Excel attachments (Pick & QR workbooks)
+ * - Rich HTML formatted table body with greetings & executive styling
+ * - Generated Excel attachments: Pick sheet, QR Print, and Allocated MRP sheet(s)
  */
 export async function createEcomEmlDraftBlob(
   state: WorkbookState,
   settings: EcomEmailSettings
-): Promise<{ blob: Blob; filename: string; subject: string }> {
+): Promise<{ blob: Blob; filename: string; subject: string; attachedFiles: string[] }> {
+  const attachedFiles: string[] = [];
+
   // 1. Build the Excel Workbooks
   const { wbPick, file1Name, wbQr, file2Name, pkId } = await buildPickAndQrWorkbooks(state);
 
@@ -273,10 +255,40 @@ export async function createEcomEmlDraftBlob(
     wbQr.xlsx.writeBuffer(),
   ]);
 
-  const b64Pick = arrayBufferToBase64(bufPick);
-  const b64Qr = arrayBufferToBase64(bufQr);
+  const attachments: EmlAttachment[] = [
+    {
+      filename: file1Name,
+      contentType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      data: bufPick,
+    },
+    {
+      filename: file2Name,
+      contentType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      data: bufQr,
+    },
+  ];
+  attachedFiles.push(file1Name, file2Name);
 
-  // 2. Prepare Subject & HTML Body
+  // 2. Build and attach Allocated MRP Workbooks (if Master MRP data is loaded)
+  try {
+    const mrpWorkbooks = await buildAllocatedMrpWorkbooks(state);
+    for (const item of mrpWorkbooks) {
+      const mrpBuf = await item.wb.xlsx.writeBuffer();
+      attachments.push({
+        filename: item.fileName,
+        contentType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        data: mrpBuf,
+      });
+      attachedFiles.push(item.fileName);
+    }
+  } catch (mrpErr) {
+    console.warn('Silent skip of MRP workbook attachment:', mrpErr);
+  }
+
+  // 3. Prepare Subject & HTML Body
   const subject = generateEcomEmailSubject(state, settings.customSubjectPrefix);
   const htmlBody = buildEcomEmailHtml({
     greeting: settings.greeting,
@@ -287,66 +299,19 @@ export async function createEcomEmlDraftBlob(
     freeIssueStatusTable: state.freeIssueStatusTable,
   });
 
-  // 3. Construct RFC-822 MIME Multipart
-  const boundary = `----=_NextPart_${Math.random().toString(36).substring(2)}_${Date.now()}`;
-  const now = new Date();
-  const dateStr = now.toUTCString();
+  // 4. Build EML Blob
+  const blob = buildMimeEmlBlob({
+    to: settings.to,
+    cc: settings.cc,
+    subject,
+    htmlBody,
+    attachments,
+  });
 
-  let eml = '';
-  eml += 'MIME-Version: 1.0\r\n';
-  eml += 'X-Unsent: 1\r\n'; // Triggers Outlook Compose Mode
-  eml += `Date: ${dateStr}\r\n`;
+  const filename = `${pkId}_AMANTE_ECOM_PICK_EMAIL_DRAFT.eml`.replace(
+    /[\\/:*?"<>|]/g,
+    '_'
+  );
 
-  const toClean = (settings.to || '').replace(/;/g, ',').trim();
-  const ccClean = (settings.cc || '').replace(/;/g, ',').trim();
-
-  if (toClean) eml += `To: ${toClean}\r\n`;
-  if (ccClean) eml += `Cc: ${ccClean}\r\n`;
-
-  eml += `Subject: ${encodeMimeSubject(subject)}\r\n`;
-  eml += `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n`;
-
-  // --- PART 1: HTML BODY ---
-  eml += `--${boundary}\r\n`;
-  eml += 'Content-Type: text/html; charset="UTF-8"\r\n';
-  eml += 'Content-Transfer-Encoding: 8bit\r\n\r\n';
-  eml += `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body>${htmlBody}</body></html>\r\n\r\n`;
-
-  // --- PART 2: ATTACHMENT 1 (Pick Workbook) ---
-  eml += `--${boundary}\r\n`;
-  eml += `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${file1Name}"\r\n`;
-  eml += `Content-Disposition: attachment; filename="${file1Name}"\r\n`;
-  eml += 'Content-Transfer-Encoding: base64\r\n\r\n';
-  eml += chunkBase64(b64Pick);
-  eml += '\r\n';
-
-  // --- PART 3: ATTACHMENT 2 (QR Print Workbook) ---
-  eml += `--${boundary}\r\n`;
-  eml += `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${file2Name}"\r\n`;
-  eml += `Content-Disposition: attachment; filename="${file2Name}"\r\n`;
-  eml += 'Content-Transfer-Encoding: base64\r\n\r\n';
-  eml += chunkBase64(b64Qr);
-  eml += '\r\n';
-
-  // End Boundary
-  eml += `--${boundary}--\r\n`;
-
-  const blob = new Blob([eml], { type: 'message/rfc822' });
-  const filename = `${pkId}_AMANTE_ECOM_PICK_EMAIL_DRAFT.eml`.replace(/[\\/:*?"<>|]/g, '_');
-
-  return { blob, filename, subject };
-}
-
-/**
- * Triggers client-side browser download / execution of .eml file.
- */
-export function downloadEmlFile(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  return { blob, filename, subject, attachedFiles };
 }

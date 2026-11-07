@@ -8,6 +8,7 @@ import {
   Save,
   Info,
   ExternalLink,
+  Layers,
 } from 'lucide-react';
 import { WorkbookState } from '../lib/darazMacroEngine';
 import {
@@ -54,7 +55,6 @@ export const EcomEmailModal: React.FC<EcomEmailModalProps> = ({
   };
 
   const handleGenerateAndOpen = async () => {
-    // Save current settings first
     saveEcomEmailSettings(settings);
 
     if (workbook.buttonSummaryGroups.length === 0 && workbook.outboundDetail.length === 0) {
@@ -64,12 +64,12 @@ export const EcomEmailModal: React.FC<EcomEmailModalProps> = ({
 
     setIsGenerating(true);
     try {
-      const { blob, filename } = await createEcomEmlDraftBlob(workbook, settings);
+      const { blob, filename, attachedFiles } = await createEcomEmlDraftBlob(workbook, settings);
       downloadEmlFile(blob, filename);
 
       onNotify(
         'success',
-        `Outlook Email Draft created: "${filename}". Open it to send via Microsoft Outlook!`
+        `Outlook Email Draft created with ${attachedFiles.length} attachments! Open "${filename}" to send via Microsoft Outlook.`
       );
       onClose();
     } catch (err: any) {
@@ -92,6 +92,8 @@ export const EcomEmailModal: React.FC<EcomEmailModalProps> = ({
         .filter(Boolean)
     )
   ).length;
+
+  const hasMrp = Array.isArray(workbook.mrp) && workbook.mrp.length > 1;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
@@ -266,46 +268,65 @@ export const EcomEmailModal: React.FC<EcomEmailModalProps> = ({
                 isDark ? 'text-slate-400' : 'text-slate-600'
               }`}
             >
-              Automatic Package Inclusions:
+              Automatic Package Attachments:
             </span>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
               <div
-                className={`p-3 rounded-xl border flex items-center space-x-2.5 ${
+                className={`p-2.5 rounded-xl border flex items-center space-x-2.5 ${
                   isDark ? 'bg-slate-900 border-slate-700/60' : 'bg-white border-slate-200 shadow-xs'
                 }`}
               >
-                <FileSpreadsheet className="w-5 h-5 text-emerald-500 shrink-0" />
+                <FileSpreadsheet className="w-4 h-4 text-emerald-500 shrink-0" />
                 <div className="truncate">
-                  <div className="font-bold truncate">{pkId} AMANTE ECOM PICK.xlsx</div>
+                  <div className="font-bold truncate text-[11px]">{pkId} AMANTE ECOM PICK.xlsx</div>
                   <div className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    OutBound MASTER, Detail, Summary
+                    OutBound MASTER & Detail
                   </div>
                 </div>
               </div>
 
               <div
-                className={`p-3 rounded-xl border flex items-center space-x-2.5 ${
+                className={`p-2.5 rounded-xl border flex items-center space-x-2.5 ${
                   isDark ? 'bg-slate-900 border-slate-700/60' : 'bg-white border-slate-200 shadow-xs'
                 }`}
               >
-                <FileSpreadsheet className="w-5 h-5 text-indigo-500 shrink-0" />
+                <FileSpreadsheet className="w-4 h-4 text-indigo-500 shrink-0" />
                 <div className="truncate">
-                  <div className="font-bold truncate">AMANTE QR PRINT {pkId}.xlsx</div>
+                  <div className="font-bold truncate text-[11px]">AMANTE QR PRINT {pkId}.xlsx</div>
                   <div className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Barcodes & Tracking Print Sheets
+                    Barcodes & Tracking Print
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className={`p-2.5 rounded-xl border flex items-center space-x-2.5 ${
+                  isDark ? 'bg-slate-900 border-slate-700/60' : 'bg-white border-slate-200 shadow-xs'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4 text-sky-500 shrink-0" />
+                <div className="truncate">
+                  <div className="font-bold truncate text-[11px]">{pkId} MRP.xlsx</div>
+                  <div className={`text-[10px] ${hasMrp ? 'text-emerald-500 font-bold' : isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {hasMrp ? '✓ Auto-Allocated from DB' : 'Optional (No DB rows)'}
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] font-medium pt-1">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium pt-1">
               <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Order Load Summary Table Included
               </span>
               <span className="flex items-center gap-1 text-sky-600 dark:text-sky-400 font-bold">
                 <CheckCircle2 className="w-3.5 h-3.5" /> {orderCount} Orders Formatted
               </span>
+              {hasMrp && (
+                <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold">
+                  <Layers className="w-3.5 h-3.5" /> Allocated MRP Attached
+                </span>
+              )}
             </div>
           </div>
         </div>

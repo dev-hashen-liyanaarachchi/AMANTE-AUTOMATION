@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { AsnEmailModal } from './AsnEmailModal';
 import {
   FileSpreadsheet,
   Upload,
@@ -168,6 +169,7 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
   // Processing & Exporting State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [showAsnEmailModal, setShowAsnEmailModal] = useState<boolean>(false);
   const [processedResult, setProcessedResult] = useState<AsnProcessResult | null>(null);
 
   // Active Tab & Filters

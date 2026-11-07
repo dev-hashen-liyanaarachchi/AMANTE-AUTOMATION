@@ -106,6 +106,7 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
   // UI state
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [showBulkEmailModal, setShowBulkEmailModal] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [skuSearchQuery, setSkuSearchQuery] = useState<string>('');

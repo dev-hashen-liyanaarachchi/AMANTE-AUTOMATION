@@ -81,6 +81,7 @@ export const EcomGdnView: React.FC<EcomGdnViewProps> = ({
   // Processing & Exporting State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [showGdnEmailModal, setShowGdnEmailModal] = useState<boolean>(false);
   const [processedResult, setProcessedResult] = useState<EcomGdnProcessResult | null>(null);
 
   // Tabs & Filters
