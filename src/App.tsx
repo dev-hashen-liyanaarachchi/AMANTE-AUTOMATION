@@ -41,6 +41,7 @@ import {
   ShoppingBag,
   ScanLine,
   Mail,
+  Clock,
 } from 'lucide-react';
 import {
   AppUser,
@@ -370,7 +371,12 @@ export function getModuleVisual(moduleId: string) {
   }
 }
 
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity timeout
+const STORAGE_KEY_LAST_ACTIVE = 'efl_last_activity_time';
+
 export function App() {
+  const [sessionNotice, setSessionNotice] = useState<string>('');
+
   const [accounts, setAccounts] = useState<StoredAccount[]>(() => {
     const saved = localStorage.getItem('efl_stored_accounts');
     if (saved) {
@@ -383,16 +389,37 @@ export function App() {
     return DEFAULT_ACCOUNTS;
   });
 
+  // Automatically keep local accounts synchronized in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem('efl_stored_accounts', JSON.stringify(accounts));
+    } catch (e) {
+      console.warn('Could not save accounts to localStorage:', e);
+    }
+  }, [accounts]);
+
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
     const saved = localStorage.getItem('efl_active_user');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
+    if (!saved) return null;
+
+    // Check if session has expired (> 30 min of inactivity since last action)
+    const lastActiveStr = localStorage.getItem(STORAGE_KEY_LAST_ACTIVE);
+    if (lastActiveStr) {
+      const lastActive = parseInt(lastActiveStr, 10);
+      if (!isNaN(lastActive) && Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
+        localStorage.removeItem('efl_active_user');
+        localStorage.removeItem(STORAGE_KEY_LAST_ACTIVE);
+        localStorage.setItem('efl_sidebar_open_v2', 'false');
+        localStorage.setItem('efl_sidebar_open', 'false');
         return null;
       }
     }
-    return null;
+
+    try {
+      return JSON.parse(saved);
+    } catch {
+      return null;
+    }
   });
 
   const [loginEmail, setLoginEmail] = useState('');
@@ -523,6 +550,56 @@ export function App() {
     }, 4500);
   };
 
+  // Check on initial load if previous session timed out
+  useEffect(() => {
+    const lastActiveStr = localStorage.getItem(STORAGE_KEY_LAST_ACTIVE);
+    if (!currentUser && lastActiveStr) {
+      const lastActive = parseInt(lastActiveStr, 10);
+      if (!isNaN(lastActive) && Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
+        setSessionNotice('Your session expired after 30 minutes of inactivity. Please sign in again.');
+        localStorage.removeItem(STORAGE_KEY_LAST_ACTIVE);
+      }
+    }
+  }, []);
+
+  // Track user activity and auto-logout after 30 minutes of inactivity
+  const lastRecordedActivityRef = useRef<number>(Date.now());
+
+  const recordUserActivity = () => {
+    const now = Date.now();
+    if (now - lastRecordedActivityRef.current > 4000) {
+      lastRecordedActivityRef.current = now;
+      if (currentUser) {
+        localStorage.setItem(STORAGE_KEY_LAST_ACTIVE, now.toString());
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    localStorage.setItem(STORAGE_KEY_LAST_ACTIVE, Date.now().toString());
+    lastRecordedActivityRef.current = Date.now();
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    const handleEvent = () => recordUserActivity();
+
+    events.forEach((ev) => window.addEventListener(ev, handleEvent, { passive: true }));
+
+    const interval = setInterval(() => {
+      const lastActiveStr = localStorage.getItem(STORAGE_KEY_LAST_ACTIVE);
+      const lastActive = lastActiveStr ? parseInt(lastActiveStr, 10) : lastRecordedActivityRef.current;
+      if (Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
+        handleLogout('inactivity');
+      }
+    }, 10000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, handleEvent));
+      clearInterval(interval);
+    };
+  }, [currentUser]);
+
   // Initial Load: Fetch cached credentials, Customers, Users & MRP from Supabase/IndexedDB
   useEffect(() => {
     const creds = getSupabaseCredentials();
@@ -543,21 +620,31 @@ export function App() {
         console.warn('Silent customer DB load error:', err);
       }
 
-      // 2. Live Fetch Users from Supabase Cloud DB
+      // 2. Live Fetch Users from Supabase Cloud DB (merge with local accounts)
       try {
         const dbUsers = await fetchUsersFromDatabase();
         if (dbUsers.length > 0) {
-          setAccounts(
-            dbUsers.map((u) => ({
-              id: u.id,
-              email: u.email,
-              password: u.password || 'admin123',
-              name: u.name,
-              role: u.role,
-              customerAccess: u.customerAccess,
-              createdAt: u.createdAt || new Date().toISOString(),
-            }))
-          );
+          setAccounts((prev) => {
+            const merged = [...prev];
+            for (const u of dbUsers) {
+              const idx = merged.findIndex((a) => a.email.toLowerCase() === u.email.toLowerCase());
+              const accObj: StoredAccount = {
+                id: u.id,
+                email: u.email,
+                password: u.password || (idx >= 0 ? merged[idx].password : 'admin123'),
+                name: u.name,
+                role: u.role,
+                customerAccess: u.customerAccess,
+                createdAt: u.createdAt || new Date().toISOString(),
+              };
+              if (idx >= 0) {
+                merged[idx] = accObj;
+              } else {
+                merged.push(accObj);
+              }
+            }
+            return merged;
+          });
         }
       } catch (err) {
         console.warn('Silent users DB load error:', err);
@@ -636,6 +723,7 @@ export function App() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    setSessionNotice('');
     setIsBusy(true);
     setBusyText('Authenticating with Supabase Database...');
 
@@ -653,6 +741,8 @@ export function App() {
         };
         setCurrentUser(safeUser);
         localStorage.setItem('efl_active_user', JSON.stringify(safeUser));
+        localStorage.setItem(STORAGE_KEY_LAST_ACTIVE, Date.now().toString());
+        lastRecordedActivityRef.current = Date.now();
         notify('success', `Welcome back, ${safeUser.name}! (Authenticated via Supabase DB)`);
         return;
       }
@@ -675,6 +765,8 @@ export function App() {
       };
       setCurrentUser(safeUser);
       localStorage.setItem('efl_active_user', JSON.stringify(safeUser));
+      localStorage.setItem(STORAGE_KEY_LAST_ACTIVE, Date.now().toString());
+      lastRecordedActivityRef.current = Date.now();
       notify('success', `Welcome back, ${safeUser.name}!`);
     } catch (err: any) {
       setLoginError(`Authentication error: ${err?.message || err}`);
@@ -684,10 +776,71 @@ export function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = (reason?: 'user' | 'inactivity' | unknown) => {
+    // 1. Clear session
     setCurrentUser(null);
     localStorage.removeItem('efl_active_user');
-    notify('info', 'Logged out successfully.');
+    localStorage.removeItem(STORAGE_KEY_LAST_ACTIVE);
+
+    // 2. Reset sidebar to default (collapsed)
+    setIsSidebarOpen(false);
+    localStorage.setItem('efl_sidebar_open_v2', 'false');
+    localStorage.setItem('efl_sidebar_open', 'false');
+
+    // 3. Reset module switcher & customer to defaults
+    setSelectedCustomer('AMANTE');
+    setSelectedMacroId('daraz-pick');
+    setActiveSheet('BUTTON');
+    setSheetSearch('');
+
+    // 4. Reset workbook & staging files
+    setLoadedFilesReady(false);
+    setStagedFiles({
+      awb: [],
+      customerOrder: [],
+      freeIssue: [],
+      inventory: [],
+      mrn: [],
+    });
+    setFileInputResetKey((prev) => prev + 1);
+    setWorkbook({
+      awb: [],
+      customerOrder: [],
+      freeIssue: [],
+      inventory: [],
+      mrn: [],
+      outboundMaster: [],
+      outboundDetail: [],
+      summary: [],
+      qrPrint: [],
+      pkInputs: [],
+      grandTotalQty: '',
+      grandTotalOrders: '',
+      buttonSummaryGroups: [],
+      freeIssueStatusTable: [],
+      mrp: [],
+    });
+
+    // 5. Close all open modals
+    setShowLoadModal(false);
+    setShowMrpModal(false);
+    setShowAdminModal(false);
+    setShowPasteModal(false);
+    setShowEcomEmailModal(false);
+    setPasteText('');
+
+    // 6. Reset login inputs
+    setLoginEmail('');
+    setLoginPassword('');
+    setLoginError('');
+
+    if (reason === 'inactivity') {
+      setSessionNotice('Session expired due to 30 minutes of inactivity. All modules and sidebar have been reset to defaults.');
+      notify('info', 'Session expired due to 30 minutes of inactivity.');
+    } else {
+      setSessionNotice('');
+      notify('info', 'Signed out successfully. All modules and sidebar reset to defaults.');
+    }
   };
 
   const handleMasterDirectorySelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1231,38 +1384,61 @@ export function App() {
   const handleCreateNewAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserEmail.trim() || !newUserPassword.trim() || !newUserName.trim()) {
-      notify('error', 'All fields are required.');
+      notify('error', 'All fields (Full Name, Work Email, Password) are required.');
       return;
     }
 
     setIsBusy(true);
     setBusyText('Saving User to Supabase Cloud Database...');
+
+    const cleanEmail = newUserEmail.trim().toLowerCase();
+    const cleanName = newUserName.trim();
+    const cleanPass = newUserPassword.trim();
+    const customerAccess = newUserCustomer === 'ALL' ? ['ALL'] : [newUserCustomer];
+
+    const localId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : 'usr-' + Date.now();
+
+    const newAcc: StoredAccount = {
+      id: localId,
+      email: cleanEmail,
+      password: cleanPass,
+      name: cleanName,
+      role: newUserRole,
+      customerAccess,
+      createdAt: new Date().toISOString(),
+    };
+
     try {
       const created = await addUserToDatabase({
-        email: newUserEmail,
-        name: newUserName,
-        password: newUserPassword,
+        email: cleanEmail,
+        name: cleanName,
+        password: cleanPass,
         role: newUserRole,
-        customerAccess: newUserCustomer === 'ALL' ? ['ALL'] : [newUserCustomer],
+        customerAccess,
       });
 
-      const newAcc: StoredAccount = {
-        id: created.id,
-        email: created.email,
-        password: newUserPassword,
-        name: created.name,
-        role: created.role,
-        customerAccess: created.customerAccess,
-        createdAt: created.createdAt || new Date().toISOString(),
-      };
+      newAcc.id = created.id;
+      newAcc.createdAt = created.createdAt || newAcc.createdAt;
 
-      setAccounts((prev) => [...prev.filter((a) => a.email !== newAcc.email), newAcc]);
+      setAccounts((prev) => [...prev.filter((a) => a.email.toLowerCase() !== cleanEmail), newAcc]);
       setNewUserEmail('');
       setNewUserPassword('');
       setNewUserName('');
-      notify('success', `Created & synced user account for ${newAcc.name} in Supabase DB!`);
+      notify('success', `Saved & Synced user "${cleanName}" (${newUserRole.toUpperCase()}) to Supabase DB!`);
     } catch (err: any) {
-      notify('error', `Failed to create user in DB: ${err?.message || err}`);
+      console.warn('Supabase DB error saving user:', err);
+      // Fallback: save to local accounts cache so user is immediately usable!
+      setAccounts((prev) => [...prev.filter((a) => a.email.toLowerCase() !== cleanEmail), newAcc]);
+      setNewUserEmail('');
+      setNewUserPassword('');
+      setNewUserName('');
+      notify(
+        'info',
+        `Account saved locally for login. (Supabase Notice: ${err?.message || err})`
+      );
     } finally {
       setIsBusy(false);
       setBusyText('');
@@ -1274,7 +1450,8 @@ export function App() {
       notify('error', 'Cannot delete the only remaining admin account.');
       return;
     }
-    if (!window.confirm('Delete this user account from Supabase Database?')) return;
+    const target = accounts.find((a) => a.id === id);
+    if (!window.confirm(`Delete user account "${target?.name || id}"?`)) return;
 
     setIsBusy(true);
     setBusyText('Deleting user from Supabase Cloud Database...');
@@ -1283,7 +1460,9 @@ export function App() {
       setAccounts((prev) => prev.filter((a) => a.id !== id));
       notify('info', 'User deleted from Supabase DB.');
     } catch (err: any) {
-      notify('error', `Failed to delete user: ${err?.message || err}`);
+      console.warn('DB delete error:', err);
+      setAccounts((prev) => prev.filter((a) => a.id !== id));
+      notify('info', `User removed locally. (Supabase notice: ${err?.message || err})`);
     } finally {
       setIsBusy(false);
       setBusyText('');
@@ -1426,6 +1605,13 @@ export function App() {
                   Sign in to access EFL 3PL LOGISTIC PARK CLOUD AUTOMATION
                 </p>
               </div>
+
+              {sessionNotice && (
+                <div className="mb-4 p-3.5 rounded-xl bg-amber-500/10 border-2 border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-semibold flex items-center gap-2">
+                  <Clock className="w-4 h-4 shrink-0 text-amber-500" />
+                  <span>{sessionNotice}</span>
+                </div>
+              )}
 
               {loginError && (
                 <div className="mb-4 p-3.5 rounded-xl bg-red-500/10 border-2 border-red-500/30 text-red-600 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
@@ -1896,7 +2082,7 @@ export function App() {
                 </div>
               </div>
               <button
-                onClick={handleLogout}
+                onClick={() => handleLogout('user')}
                 className={`p-2 rounded-xl border-2 transition cursor-pointer shadow-xs active:scale-95 ${
                   isDark
                     ? 'bg-slate-900 hover:bg-red-500/20 border-slate-800 hover:border-red-500/40 text-slate-400 hover:text-red-300'

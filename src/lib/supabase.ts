@@ -527,29 +527,72 @@ export async function addUserToDatabase(user: {
   customerAccess?: string[];
 }): Promise<AppUser> {
   const supabase = getSupabaseClient();
-  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanEmail = user.email.trim().toLowerCase();
+  const cleanName = user.name.trim();
+  const cleanPass = user.password.trim();
+  const role = user.role || 'user';
+  const customerAccess =
+    user.customerAccess && user.customerAccess.length > 0 ? user.customerAccess : ['AMANTE'];
+
+  const generatedId =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+          const r = (Math.random() * 16) | 0;
+          return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+        });
+
+  if (!supabase) {
+    throw new Error('Supabase is not configured. Please enter credentials in Admin Settings.');
+  }
+
+  // Check if an account already exists with this email to reuse their ID
+  let targetId = generatedId;
+  try {
+    const { data: existingUser } = await supabase
+      .from('app_users')
+      .select('id')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    if (existingUser?.id) {
+      targetId = existingUser.id;
+    }
+  } catch (err) {
+    console.warn('Check existing user warning:', err);
+  }
+
   const { data, error } = await supabase
     .from('app_users')
-    .insert({
-      email: user.email.trim().toLowerCase(),
-      name: user.name.trim(),
-      password_hash: user.password.trim(),
-      role: user.role,
-      customer_access: user.customerAccess || ['AMANTE'],
-      updated_at: new Date().toISOString(),
-    })
-    .select('*')
-    .single();
+    .upsert(
+      {
+        id: targetId,
+        email: cleanEmail,
+        name: cleanName,
+        password_hash: cleanPass,
+        role: role,
+        customer_access: customerAccess,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'email' }
+    )
+    .select('*');
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error('Error saving user to Supabase:', error);
+    throw new Error(error.message);
+  }
+
+  const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+
   return {
-    id: data.id,
-    email: data.email,
-    name: data.name,
-    role: data.role,
-    password: data.password_hash,
-    customerAccess: data.customer_access,
-    createdAt: data.created_at,
+    id: row ? row.id : targetId,
+    email: row ? row.email : cleanEmail,
+    name: row ? row.name : cleanName,
+    role: row?.role || role,
+    password: cleanPass,
+    customerAccess: row?.customer_access || customerAccess,
+    createdAt: row?.created_at || new Date().toISOString(),
   };
 }
 
@@ -568,22 +611,27 @@ export async function authenticateUserWithDatabase(
   if (!supabase) return null;
   const cleanEmail = email.trim().toLowerCase();
 
-  const { data, error } = await supabase
-    .from('app_users')
-    .select('*')
-    .eq('email', cleanEmail)
-    .single();
+  try {
+    const { data, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .eq('email', cleanEmail)
+      .maybeSingle();
 
-  if (error || !data) return null;
-  if (data.password_hash === pass.trim()) {
-    return {
-      id: data.id,
-      email: data.email,
-      name: data.name,
-      role: data.role || 'user',
-      customerAccess: Array.isArray(data.customer_access) ? data.customer_access : ['AMANTE'],
-      createdAt: data.created_at,
-    };
+    if (error || !data) return null;
+    if (data.password_hash === pass.trim()) {
+      return {
+        id: data.id,
+        email: data.email,
+        name: data.name,
+        role: data.role || 'user',
+        password: data.password_hash,
+        customerAccess: Array.isArray(data.customer_access) ? data.customer_access : ['AMANTE'],
+        createdAt: data.created_at,
+      };
+    }
+  } catch (err) {
+    console.warn('authenticateUserWithDatabase error:', err);
   }
   return null;
 }
