@@ -910,6 +910,29 @@ export const BulkMacroView: React.FC<BulkMacroViewProps> = ({
               )}
               <span>{isProcessing ? 'Processing Sales Data...' : isMRN ? 'Run MRN Sales Matching' : 'Run Sales Matching'}</span>
             </button>
+
+            {/* Outlook Email (.eml) - ALWAYS VISIBLE */}
+            <button
+              onClick={() => {
+                if (!processedState) {
+                  showToast('Please load customer orders & inventory, then run Sales Matching first before creating email draft.', 'error');
+                  return;
+                }
+                setShowBulkEmailModal(true);
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-black text-white flex items-center space-x-2 transition-all shadow-md border-2 cursor-pointer active:scale-95 ${
+                processedState
+                  ? 'bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 border-sky-400 shadow-sky-600/30'
+                  : 'bg-slate-700/80 hover:bg-slate-700 border-slate-600 text-slate-300'
+              }`}
+              title="Create RFC-822 Outlook Draft Email (.eml) with Excel files attached & summary table"
+            >
+              <Mail className="w-4 h-4" />
+              <span>Outlook Email (.eml)</span>
+              {processedState && (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              )}
+            </button>
           </div>
         </div>
 

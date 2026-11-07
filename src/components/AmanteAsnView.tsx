@@ -27,6 +27,7 @@ import {
   RotateCcw,
   Code,
   X,
+  Mail,
 } from 'lucide-react';
 import {
   AsnConfig,
@@ -1180,6 +1181,29 @@ export const AmanteAsnView: React.FC<AmanteAsnViewProps> = ({
                 <Play className="w-4 h-4 fill-white" />
                 <span>Run Complete ASN Pipeline</span>
               </>
+            )}
+          </button>
+
+          {/* Outlook Email Draft (.eml) - ALWAYS VISIBLE */}
+          <button
+            onClick={() => {
+              if (!processedResult) {
+                notify('error', 'Please upload Packing List and run the ASN Pipeline first before creating email draft.');
+                return;
+              }
+              setShowAsnEmailModal(true);
+            }}
+            className={`w-full sm:w-auto px-6 py-3.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2.5 transition-all shadow-xl border-2 cursor-pointer active:scale-[0.99] ${
+              processedResult
+                ? 'bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 border-sky-400 text-white shadow-sky-600/30'
+                : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-300'
+            }`}
+            title="Create RFC-822 Outlook Draft Email (.eml) with Mail Share ASN & Advance PL attached"
+          >
+            <Mail className="w-4 h-4" />
+            <span>Outlook Email (.eml)</span>
+            {processedResult && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             )}
           </button>
         </div>
