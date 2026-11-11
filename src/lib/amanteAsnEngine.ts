@@ -780,11 +780,33 @@ export function standardizeCustomerPl(
 ): PlLineItem[] {
   if (!rawPlRows || rawPlRows.length === 0) return [];
 
-  // Check if this is an ADV format across first 5 rows
+  // 1. Check if this is a Matrix / Bulk format (Format 2 or Format 3)
+  // Has "From" / "To" columns and horizontal size columns (Col F to AG, etc.)
+  let isMatrix = false;
+  for (let r = 0; r < Math.min(rawPlRows.length, 35); r++) {
+    const colA = cleanText(rawPlRows[r]?.[0]).toLowerCase();
+    const colB = cleanText(rawPlRows[r]?.[1]).toLowerCase();
+    if (
+      colA === 'from' ||
+      colA === 'ctn from' ||
+      colA === 'carton from' ||
+      colB === 'to' ||
+      (colA.includes('from') && colB.includes('to'))
+    ) {
+      isMatrix = true;
+      break;
+    }
+  }
+
+  if (isMatrix) {
+    return parseBulkPlGrid(rawPlRows, skuLookupMap, detectedInvoice, itemRecordsMap);
+  }
+
+  // 2. Check if this is an ADV format across first 10 rows
   let isAdv = false;
   let advHeaderIdx = 0;
 
-  for (let r = 0; r < Math.min(rawPlRows.length, 5); r++) {
+  for (let r = 0; r < Math.min(rawPlRows.length, 10); r++) {
     const rowStr = (rawPlRows[r] || []).map((c) => cleanText(c).toLowerCase()).join(' ');
     const hasOrder = rowStr.includes('po no') || rowStr.includes('order no') || rowStr.includes('po') || rowStr.includes('order');
     const hasCtn = rowStr.includes('ctn no') || rowStr.includes('carton') || rowStr.includes('ctn');
@@ -801,8 +823,8 @@ export function standardizeCustomerPl(
     return parseAlreadyAdvPl(rawPlRows, detectedInvoice, advHeaderIdx, skuLookupMap, itemRecordsMap);
   }
 
-  // Otherwise, process as Bulk Format with Size Grid (VBA ADVBULK1 -> ADVBULK10)
-  return parseBulkPlGrid(rawPlRows, skuLookupMap, detectedInvoice);
+  // Default fallback: process as Bulk / Matrix Format
+  return parseBulkPlGrid(rawPlRows, skuLookupMap, detectedInvoice, itemRecordsMap);
 }
 
 function parseAlreadyAdvPl(
@@ -927,13 +949,42 @@ function parseAlreadyAdvPl(
 function parseBulkPlGrid(
   rawRows: any[][],
   skuLookupMap: Map<string, SkuLookupRecord>,
-  invoiceNo: string
+  invoiceNo: string,
+  itemRecordsMap?: Map<string, RawItemRecord>
 ): PlLineItem[] {
-  // Step 1: Find the "From" header row (VBA ADVBULK1: Set rngFrom = srcWS.Columns("A").Find(What:="From"))
+  const norm = (s: string) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+
+  // Step 1: Detect invoice no in top rows if present (e.g. Row 2 Col 20 "Invoice No: 2026050701")
+  let detectedInvoice = '';
+  for (let r = 0; r < Math.min(rawRows.length, 25); r++) {
+    const row = rawRows[r] || [];
+    for (let c = 0; c < row.length; c++) {
+      const cell = cleanText(row[c]).toLowerCase();
+      if (cell === 'invoice no' || cell === 'invoice no.' || cell === 'invoice' || cell === 'inv no') {
+        for (let nextC = c + 1; nextC < Math.min(row.length, c + 6); nextC++) {
+          const val = cleanText(row[nextC]);
+          if (val && val !== ':') {
+            detectedInvoice = val;
+            break;
+          }
+        }
+      }
+    }
+    if (detectedInvoice) break;
+  }
+
+  // Step 2: Find the "From" header row (e.g. Row 22 in supplier matrix PLs, or Row 0 in trimmed files)
   let headerRowIdx = -1;
-  for (let r = 0; r < Math.min(rawRows.length, 30); r++) {
-    const colA = cleanText(rawRows[r][0]).toLowerCase();
-    if (colA === 'from' || colA === 'ctn from' || colA === 'carton from') {
+  for (let r = 0; r < Math.min(rawRows.length, 40); r++) {
+    const colA = cleanText((rawRows[r] || [])[0]).toLowerCase();
+    const colB = cleanText((rawRows[r] || [])[1]).toLowerCase();
+    if (
+      colA === 'from' ||
+      colA === 'ctn from' ||
+      colA === 'carton from' ||
+      colB === 'to' ||
+      (colA.includes('from') && colB.includes('to'))
+    ) {
       headerRowIdx = r;
       break;
     }
@@ -943,80 +994,194 @@ function parseBulkPlGrid(
     headerRowIdx = 0; // Fallback
   }
 
-  const headerRow = rawRows[headerRowIdx];
-  const sizeHeaders: { col: number; size: string }[] = [];
+  // Step 3: Check if size headers are in headerRowIdx or headerRowIdx + 1 (2-row header support)
+  let sizeRowIdx = headerRowIdx;
+  let firstDataRowIdx = headerRowIdx + 1;
 
-  // Identify Size Columns (Columns F through AF, index 5 to 31)
-  for (let c = 5; c < headerRow.length; c++) {
-    const hVal = cleanText(headerRow[c]);
-    const hUpper = hVal.toUpperCase();
-    if (
-      hVal &&
-      hUpper !== 'TOTAL' &&
-      hUpper !== 'QTY' &&
-      hUpper !== 'GTIN' &&
-      hUpper !== 'GTIN NO' &&
-      !hUpper.includes('WEIGHT') &&
-      !hUpper.includes('GROSS') &&
-      !hUpper.includes('NETT') &&
-      !hUpper.includes('INVOICE')
-    ) {
-      sizeHeaders.push({ col: c, size: hVal });
+  if (headerRowIdx + 1 < rawRows.length) {
+    const nextRow = rawRows[headerRowIdx + 1] || [];
+    let nextRowHasSizes = false;
+    for (let c = 5; c < nextRow.length; c++) {
+      const v = cleanText(nextRow[c]).toUpperCase();
+      if (
+        v &&
+        (/^[0-9]{2}[A-Z]{1,2}$|^[XSLM]+$|^[0-9]+$/i.test(v) ||
+          v.includes('32') ||
+          v.includes('34') ||
+          v.includes('36') ||
+          v.includes('38') ||
+          v.includes('40'))
+      ) {
+        nextRowHasSizes = true;
+        break;
+      }
+    }
+    if (nextRowHasSizes) {
+      sizeRowIdx = headerRowIdx + 1;
+      firstDataRowIdx = headerRowIdx + 2;
     }
   }
 
+  // Step 4: Detect special columns (Order No / PO No, Invoice No, Total Pcs, Style, Color)
+  let colOrderNo = -1;
+  let colInvoiceNo = -1;
+  let colTotalPcs = -1;
+  let colStyle = 3;
+  let colColor = 4;
+
+  for (const rIdx of [headerRowIdx, sizeRowIdx]) {
+    const r = rawRows[rIdx] || [];
+    r.forEach((h, idx) => {
+      const hStr = cleanText(h).toLowerCase();
+      if (
+        hStr === 'order no' ||
+        hStr === 'order' ||
+        hStr === 'po no' ||
+        hStr === 'po' ||
+        hStr === 'order_no' ||
+        hStr === 'po_no'
+      ) {
+        colOrderNo = idx;
+      } else if (
+        hStr === 'invoice no' ||
+        hStr === 'invoice' ||
+        hStr === 'inv no' ||
+        hStr === 'invoice_no'
+      ) {
+        colInvoiceNo = idx;
+      } else if (
+        hStr === '(pcs)' ||
+        hStr === 'total' ||
+        hStr === '(pcs) total' ||
+        hStr === 'total pcs' ||
+        hStr === 'total (pcs)'
+      ) {
+        colTotalPcs = idx;
+      } else if (hStr === 'style' || hStr === 'style no' || hStr === 'style code') {
+        colStyle = idx;
+      } else if (hStr === 'colour' || hStr === 'color' || hStr === 'shade') {
+        colColor = idx;
+      }
+    });
+  }
+
+  // Step 5: Collect Size Headers (Columns 5 through AG or end of row)
+  const sizeHeaders: { col: number; size: string }[] = [];
+  const sRow = rawRows[sizeRowIdx] || [];
+  const hRow = rawRows[headerRowIdx] || [];
+  const maxCols = Math.max(sRow.length, hRow.length);
+
+  for (let c = 5; c < maxCols; c++) {
+    if (c === colOrderNo || c === colInvoiceNo || c === colTotalPcs) continue;
+    const sVal = cleanText(sRow[c]);
+    const hVal = cleanText(hRow[c]);
+    const candidate = sVal || hVal;
+    const candUpper = candidate.toUpperCase();
+
+    if (
+      candUpper &&
+      candUpper !== 'TOTAL' &&
+      candUpper !== '(PCS)' &&
+      candUpper !== 'PCS' &&
+      candUpper !== 'KGS' &&
+      candUpper !== '(KGS)' &&
+      !candUpper.includes('WEIGHT') &&
+      !candUpper.includes('CBM') &&
+      !candUpper.includes('ORDER') &&
+      !candUpper.includes('INVOICE') &&
+      !candUpper.includes('GROSS') &&
+      !candUpper.includes('NETT')
+    ) {
+      sizeHeaders.push({ col: c, size: candidate.trim() });
+    }
+  }
+
+  // Step 6: Parse Data Rows
   const items: PlLineItem[] = [];
-  let currentCtnSequence = 1;
 
-  for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
+  for (let r = firstDataRowIdx; r < rawRows.length; r++) {
     const row = rawRows[r];
-    if (!row) continue;
+    if (!row || row.length === 0) continue;
 
-    // Check if row has valid carton numbers in Col A and Col B
+    // Protection against summary table at bottom (stops at Total / Sales Order summary)
+    const colAStr = cleanText(row[0]).toLowerCase();
+    const colDStr = cleanText(row[colStyle]).toLowerCase();
+    if (
+      colAStr.includes('total') ||
+      colAStr.includes('sales') ||
+      colAStr.includes('summary') ||
+      colAStr.includes('grand') ||
+      colDStr.includes('total')
+    ) {
+      break;
+    }
+
     const fromVal = cleanNumeric(row[0]);
     const toVal = cleanNumeric(row[1]);
-    const ctnTotal = cleanNumeric(row[2]) || (toVal >= fromVal && fromVal > 0 ? toVal - fromVal + 1 : 1);
+    const style = cleanText(row[colStyle]);
+    const color = cleanText(row[colColor]);
 
-    const style = cleanText(row[3]); // Col D
-    const color = cleanText(row[4]); // Col E
+    // A valid carton row MUST have fromVal > 0, toVal >= fromVal, and non-empty style
+    if (fromVal <= 0 || toVal <= 0 || toVal < fromVal || !style) continue;
 
-    if (!style && !color && fromVal <= 0) continue;
+    const ctnTotal = cleanNumeric(row[2]) || (toVal - fromVal + 1);
+    const rowOrderNo = colOrderNo !== -1 ? cleanText(row[colOrderNo]) : '';
+    const rowInvoiceNo = colInvoiceNo !== -1 ? cleanText(row[colInvoiceNo]) : '';
 
-    // Unpivot all size columns where qty > 0 (VBA ADVBULK5)
+    const effectivePo = rowOrderNo || detectedInvoice || invoiceNo;
+    const effectiveInv = rowInvoiceNo || detectedInvoice || invoiceNo;
+
     sizeHeaders.forEach((sh) => {
       const qVal = cleanNumeric(row[sh.col]);
       if (qVal > 0) {
-        // Carton multiplication (VBA ADVBULK4: if ctnTotal > 1, replicate for each carton)
-        const cartonsToCreate = Math.max(1, ctnTotal);
-
-        for (let ctnIdx = 0; ctnIdx < cartonsToCreate; ctnIdx++) {
-          const assignedCtn = fromVal > 0 ? fromVal + ctnIdx : currentCtnSequence;
-
-          // Lookup SKU by Style - Color - Size (VBA ADVBULK9)
+        // qVal is quantity PER CARTON. Replicate for each carton in range fromVal..toVal
+        for (let ctn = fromVal; ctn <= toVal; ctn++) {
+          // Lookup SKU by Style + Color + Size (all 3 together)
+          const normKey = `${norm(style)}_${norm(color)}_${norm(sh.size)}`;
           const key1 = `${style}-${color}-${sh.size}`.toUpperCase();
           const key2 = `${style}_${color}_${sh.size}`.toUpperCase();
-          const lookup = skuLookupMap.get(key1) || skuLookupMap.get(key2);
+          const lookup = skuLookupMap.get(normKey) || skuLookupMap.get(key1) || skuLookupMap.get(key2);
 
-          const partNo = lookup?.partNo || style;
-          const gtin = lookup?.gtin || '';
-          const desc =
-            lookup?.description ||
-            `E ${style} ${color} ${sh.size}`;
+          let partNo = style;
+          let gtin = '';
+          let desc = `E ${style} ${color} ${sh.size}`;
+
+          if (lookup) {
+            partNo = lookup.partNo || style;
+            gtin = lookup.gtin || '';
+            desc = lookup.description || desc;
+          } else if (itemRecordsMap) {
+            for (const rec of itemRecordsMap.values()) {
+              if (
+                rec.style &&
+                rec.color &&
+                rec.size &&
+                norm(rec.style) === norm(style) &&
+                norm(rec.color) === norm(color) &&
+                norm(rec.size) === norm(sh.size)
+              ) {
+                partNo = rec.alternateItemNumber || rec.rawItemNumber || style;
+                gtin = rec.cleanGtin || '';
+                desc = rec.description || desc;
+                break;
+              }
+            }
+          }
 
           items.push({
-            poNo: invoiceNo,
-            ctnNo: assignedCtn,
+            poNo: effectivePo,
+            ctnNo: ctn,
             ctnFrom: fromVal,
             ctnTo: toVal,
             ctnCount: ctnTotal,
             style,
             color,
             size: sh.size,
-            qty: qVal / (ctnTotal > 1 && qVal >= ctnTotal ? ctnTotal : 1), // Per carton qty
+            qty: qVal, // Per carton quantity
             partNo,
             description: desc,
             gtin,
-            invoiceNo,
+            invoiceNo: effectiveInv,
             supplierHu: '',
             huId: '',
             cbmFactor: 0.003,
@@ -1024,10 +1189,6 @@ function parseBulkPlGrid(
         }
       }
     });
-
-    if (toVal > 0) {
-      currentCtnSequence = Math.max(currentCtnSequence, toVal + 1);
-    }
   }
 
   // Sort items by Carton No
@@ -1078,9 +1239,20 @@ export function executeAsnPipeline(
       if (gtin) skuLookupMap.set(gtin, entry);
       if (partNo) skuLookupMap.set(partNo, entry);
       if (itemKey) skuLookupMap.set(itemKey.toUpperCase(), entry);
+      const norm = (s: string) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
       if (style && color && size) {
+        skuLookupMap.set(`${norm(style)}_${norm(color)}_${norm(size)}`, entry);
         skuLookupMap.set(`${style}-${color}-${size}`.toUpperCase(), entry);
         skuLookupMap.set(`${style}_${color}_${size}`.toUpperCase(), entry);
+      }
+      if ((!style || !color || !size) && desc) {
+        const parsed = parseStyleColorSizeFromDesc(desc);
+        if (parsed.style && parsed.color && parsed.size) {
+          const parsedKey = `${norm(parsed.style)}_${norm(parsed.color)}_${norm(parsed.size)}`;
+          if (!skuLookupMap.has(parsedKey)) {
+            skuLookupMap.set(parsedKey, entry);
+          }
+        }
       }
     }
   }
@@ -1285,6 +1457,7 @@ export function executeAsnPipeline(
     poMasterRow[9] = clientCode;
     poMasterRow[10] = 'O';
     poMasterRow[12] = 'N';
+    poMasterRow[26] = 'Prepaid'; // FREIGHT_TERMS: Must match "Prepaid|Collect|thirdparty"
     poMasterRows.push(poMasterRow);
   });
 
