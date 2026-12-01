@@ -93,6 +93,7 @@ import { BarcodePickView } from './components/BarcodePickView';
 import { EcomGdnView } from './components/EcomGdnView';
 import { AmanteAsnView } from './components/AmanteAsnView';
 import { RanjanasGdnReconciliationView } from './components/RanjanasGdnReconciliationView';
+import { EflRiderAuthView } from './components/EflRiderAuthView';
 import { EcomEmailModal } from './components/EcomEmailModal';
 
 type SheetTabName =
@@ -191,6 +192,15 @@ const CUSTOMER_MODULES: Record<string, CustomerModule[]> = {
       description: 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.',
       status: 'active',
       category: 'Reconciliation & GDN',
+    },
+  ],
+  'EFL OTHER': [
+    {
+      id: 'rider-auth-letters',
+      name: 'Rider Authorization Letters (PDF)',
+      description: 'Upload Manpower Excel & set monthly validity date range to generate user-wise PDF authorization letters in a ZIP archive.',
+      status: 'active',
+      category: 'Security & Manpower',
     },
   ],
 };
@@ -336,6 +346,17 @@ export function getModuleVisual(moduleId: string) {
         textColor: 'text-cyan-400',
         borderColor: 'border-cyan-500',
       };
+    case 'rider-auth-letters':
+      return {
+        icon: ShieldCheck,
+        name: 'Rider Authorization Letters (PDF)',
+        shortCode: 'RA',
+        category: 'Security & Manpower',
+        badgeBg: 'bg-gradient-to-tr from-orange-500 via-amber-500 to-rose-500 text-white shadow-orange-500/30',
+        activeRing: 'ring-2 ring-orange-500 shadow-orange-500/40',
+        textColor: 'text-orange-400',
+        borderColor: 'border-orange-500',
+      };
     default:
       return {
         icon: FileSpreadsheet,
@@ -392,7 +413,7 @@ export function App() {
   const [newCustName, setNewCustName] = useState('');
   const [newCustDesc, setNewCustDesc] = useState('');
 
-  const [customers, setCustomers] = useState<string[]>(['AMANTE']);
+  const [customers, setCustomers] = useState<string[]>(['AMANTE', 'EFL OTHER']);
   const [selectedCustomer, setSelectedCustomer] = useState<string>('AMANTE');
   const [selectedMacroId, setSelectedMacroId] = useState<string>('daraz-pick');
   const [activeSheet, setActiveSheet] = useState<SheetTabName>('BUTTON');
@@ -465,6 +486,9 @@ export function App() {
   const [skuLastSynced, setSkuLastSynced] = useState<string | null>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [amanteModules, setAmanteModules] = useState<CustomerModule[]>(CUSTOMER_MODULES.AMANTE);
+  const [eflOtherModules, setEflOtherModules] = useState<CustomerModule[]>(
+    CUSTOMER_MODULES['EFL OTHER']
+  );
 
   // Modals
   const [showLoadModal, setShowLoadModal] = useState(false);
@@ -575,7 +599,10 @@ export function App() {
         const dbCusts = await fetchCustomersFromDatabase();
         if (dbCusts.length > 0) {
           setCustomerRecords(dbCusts);
-          setCustomers(dbCusts.map((c) => c.code));
+          const mergedCodes = Array.from(
+            new Set(['AMANTE', 'EFL OTHER', ...dbCusts.map((c) => c.code)])
+          );
+          setCustomers(mergedCodes);
         }
       } catch (err) {
         console.warn('Silent customer DB load error:', err);
@@ -613,7 +640,7 @@ export function App() {
         console.warn('Silent SKU cache load error:', err);
       }
 
-      // 5. Live Fetch Automation Modules for Customer AMANTE from Supabase DB
+      // 5. Live Fetch Automation Modules for AMANTE & EFL OTHER from Supabase DB
       try {
         const dbMods = await fetchCustomerModulesFromDatabase('AMANTE');
         if (dbMods && dbMods.length > 0) {
@@ -631,13 +658,36 @@ export function App() {
           ]);
         }
       } catch (err) {
-        console.warn('Silent module DB load error:', err);
+        console.warn('Silent AMANTE module DB load error:', err);
+      }
+
+      try {
+        const dbEflMods = await fetchCustomerModulesFromDatabase('EFL OTHER');
+        if (dbEflMods && dbEflMods.length > 0) {
+          const existingIds = new Set(dbEflMods.map((m) => m.id));
+          const missing = CUSTOMER_MODULES['EFL OTHER'].filter((m) => !existingIds.has(m.id));
+          setEflOtherModules([
+            ...dbEflMods.map((m) => ({
+              id: m.id,
+              name: m.name,
+              description: m.description,
+              status: m.status as any,
+              category: m.category,
+            })),
+            ...missing,
+          ]);
+        }
+      } catch (err) {
+        console.warn('Silent EFL OTHER module DB load error:', err);
       }
     })();
   }, []);
 
   useEffect(() => {
     if (selectedCustomer === 'AMANTE') {
+      if (!amanteModules.some((m) => m.id === selectedMacroId)) {
+        setSelectedMacroId(amanteModules[0]?.id || 'daraz-pick');
+      }
       fetchCustomerModulesFromDatabase('AMANTE')
         .then((dbMods) => {
           if (dbMods && dbMods.length > 0) {
@@ -656,6 +706,28 @@ export function App() {
           }
         })
         .catch((err) => console.warn('Could not load modules:', err));
+    } else if (selectedCustomer === 'EFL OTHER') {
+      if (!eflOtherModules.some((m) => m.id === selectedMacroId)) {
+        setSelectedMacroId(eflOtherModules[0]?.id || 'rider-auth-letters');
+      }
+      fetchCustomerModulesFromDatabase('EFL OTHER')
+        .then((dbMods) => {
+          if (dbMods && dbMods.length > 0) {
+            const existingIds = new Set(dbMods.map((m) => m.id));
+            const missing = CUSTOMER_MODULES['EFL OTHER'].filter((m) => !existingIds.has(m.id));
+            setEflOtherModules([
+              ...dbMods.map((m) => ({
+                id: m.id,
+                name: m.name,
+                description: m.description,
+                status: m.status as any,
+                category: m.category,
+              })),
+              ...missing,
+            ]);
+          }
+        })
+        .catch((err) => console.warn('Could not load EFL OTHER modules:', err));
     }
   }, [selectedCustomer]);
 
@@ -1397,8 +1469,8 @@ export function App() {
   };
 
   const handleDeleteCustomer = async (id: string, code: string) => {
-    if (code === 'AMANTE') {
-      notify('error', 'Cannot delete default primary customer AMANTE.');
+    if (code === 'AMANTE' || code === 'EFL OTHER') {
+      notify('error', `Cannot delete built-in primary customer ${code}.`);
       return;
     }
     if (!window.confirm(`Delete customer "${code}" from Supabase Database?`)) return;
@@ -1421,8 +1493,22 @@ export function App() {
     }
   };
 
-  // All automation models belong exclusively to customer AMANTE (100% DB-backed)
-  const activeModules = selectedCustomer === 'AMANTE' ? amanteModules : [];
+  const handleSelectCustomer = (nextCustomer: string) => {
+    setSelectedCustomer(nextCustomer);
+    if (nextCustomer === 'AMANTE') {
+      setSelectedMacroId(amanteModules[0]?.id || 'daraz-pick');
+    } else if (nextCustomer === 'EFL OTHER') {
+      setSelectedMacroId(eflOtherModules[0]?.id || 'rider-auth-letters');
+    }
+  };
+
+  // Active automation modules for the currently selected customer
+  const activeModules =
+    selectedCustomer === 'AMANTE'
+      ? amanteModules
+      : selectedCustomer === 'EFL OTHER'
+      ? eflOtherModules
+      : [];
   const okCount = workbook.summary.filter((r) => r.status === 'OK').length;
   const issuCount = workbook.summary.filter((r) => r.status === 'ISSU').length;
 
@@ -1663,7 +1749,7 @@ export function App() {
                   <div className="relative">
                     <select
                       value={selectedCustomer}
-                      onChange={(e) => setSelectedCustomer(e.target.value)}
+                      onChange={(e) => handleSelectCustomer(e.target.value)}
                       className={`w-full pl-3 pr-8 py-2.5 rounded-xl border-2 text-xs font-black focus:outline-none focus:border-orange-500 cursor-pointer ${
                         isDark
                           ? 'bg-slate-900 border-slate-700 text-white'
@@ -1672,7 +1758,7 @@ export function App() {
                     >
                       {customers.map((c) => (
                         <option key={c} value={c}>
-                          {c} WAREHOUSE LOGISTICS
+                          {c === 'EFL OTHER' ? 'EFL OTHER (LOGISTICS PARK)' : `${c} WAREHOUSE LOGISTICS`}
                         </option>
                       ))}
                     </select>
@@ -1770,17 +1856,29 @@ export function App() {
                         No Modules for {selectedCustomer}
                       </p>
                       <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-                        All automation models belong exclusively to customer <strong>AMANTE</strong>.
+                        Automation modules are currently configured for <strong>AMANTE</strong> and{' '}
+                        <strong>EFL OTHER</strong>.
                       </p>
-                      <button
-                        onClick={() => {
-                          setSelectedCustomer('AMANTE');
-                          setSelectedMacroId('daraz-pick');
-                        }}
-                        className="w-full px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black cursor-pointer shadow-sm active:scale-95 transition"
-                      >
-                        Switch to AMANTE
-                      </button>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          onClick={() => {
+                            setSelectedCustomer('AMANTE');
+                            setSelectedMacroId('daraz-pick');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black cursor-pointer shadow-sm active:scale-95 transition"
+                        >
+                          Switch to AMANTE
+                        </button>
+                        <button
+                          onClick={() => {
+                            setSelectedCustomer('EFL OTHER');
+                            setSelectedMacroId('rider-auth-letters');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-black cursor-pointer shadow-sm active:scale-95 transition"
+                        >
+                          Switch to EFL OTHER
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1813,7 +1911,7 @@ export function App() {
                 className="w-10 h-7 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-400 font-black text-[10px] flex items-center justify-center shadow-xs"
                 title={`Active Customer: ${selectedCustomer}`}
               >
-                AM
+                {selectedCustomer === 'EFL OTHER' ? 'EFL' : selectedCustomer.slice(0, 2)}
               </div>
 
               {/* Centered Unique Module Icon Dock */}
@@ -1916,9 +2014,26 @@ export function App() {
             )}
 
             <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider px-2.5 py-0.5 rounded-lg bg-orange-100 text-orange-800 border border-orange-300 dark:bg-orange-500/20 dark:text-orange-300 dark:border-orange-500/30">
-                {selectedCustomer}
-              </span>
+              <select
+                value={selectedCustomer}
+                onChange={(e) => handleSelectCustomer(e.target.value)}
+                aria-label="Switch Customer Client"
+                className={`text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-orange-500/30 transition ${
+                  isDark
+                    ? 'bg-orange-500/20 text-orange-300 border-orange-500/30 hover:bg-orange-500/30'
+                    : 'bg-orange-100 text-orange-800 border-orange-300 hover:bg-orange-200/80'
+                }`}
+              >
+                {customers.map((c) => (
+                  <option
+                    key={c}
+                    value={c}
+                    className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}
+                  >
+                    {c}
+                  </option>
+                ))}
+              </select>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               <h1 className="text-sm sm:text-base font-black tracking-tight">
                 {activeModules.find((m) => m.id === selectedMacroId)?.name}
@@ -2038,7 +2153,7 @@ export function App() {
 
         {/* Workspace Container */}
         <main className="flex-1 p-6 space-y-5 max-w-[1850px] w-full mx-auto">
-          {selectedCustomer !== 'AMANTE' ? (
+          {activeModules.length === 0 ? (
             <div
               className={`border-2 rounded-3xl p-12 text-center flex flex-col items-center justify-center ${
                 isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200/90 shadow-sm'
@@ -2053,18 +2168,36 @@ export function App() {
                   isDark ? 'text-slate-400' : 'text-slate-500'
                 }`}
               >
-                All macro automation models (ECOM Pick Generator, Amante Bulk Pick, Dual Master MRP/SKU DB, etc.) are configured exclusively for customer <strong>AMANTE</strong>.
+                No automation modules are currently assigned to <strong>{selectedCustomer}</strong>.
+                Switch to <strong>AMANTE</strong> or <strong>EFL OTHER</strong> to access active automations.
               </p>
-              <button
-                onClick={() => {
-                  setSelectedCustomer('AMANTE');
-                  setSelectedMacroId('daraz-pick');
-                }}
-                className="mt-5 px-6 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-xs font-black text-white cursor-pointer shadow-lg active:scale-95"
-              >
-                Switch to AMANTE Automations
-              </button>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    setSelectedCustomer('AMANTE');
+                    setSelectedMacroId('daraz-pick');
+                  }}
+                  className="px-6 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-xs font-black text-white cursor-pointer shadow-lg active:scale-95"
+                >
+                  Switch to AMANTE Automations
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedCustomer('EFL OTHER');
+                    setSelectedMacroId('rider-auth-letters');
+                  }}
+                  className="px-6 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-black text-white cursor-pointer shadow-lg active:scale-95 border border-slate-700"
+                >
+                  Switch to EFL OTHER
+                </button>
+              </div>
             </div>
+          ) : selectedCustomer === 'EFL OTHER' && selectedMacroId === 'rider-auth-letters' ? (
+            <EflRiderAuthView
+              isDark={isDark}
+              selectedCustomer={selectedCustomer}
+              notify={notify}
+            />
           ) : selectedMacroId === 'amante-bulk' || selectedMacroId === 'mrn-bulk-pick' ? (
             <BulkMacroView
               key={selectedMacroId}
@@ -4068,7 +4201,7 @@ export function App() {
                             </div>
                           </div>
 
-                          {code !== 'AMANTE' && rec?.id && (
+                          {code !== 'AMANTE' && code !== 'EFL OTHER' && rec?.id && (
                             <button
                               onClick={() => handleDeleteCustomer(rec.id, code)}
                               className="p-1.5 rounded-lg border text-rose-500 hover:bg-rose-500/20 border-rose-500/30 transition cursor-pointer"

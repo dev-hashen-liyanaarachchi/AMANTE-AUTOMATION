@@ -760,15 +760,34 @@ export const DEFAULT_AMANTE_MODULES: AutomationModuleRecord[] = [
   },
 ];
 
+export const DEFAULT_EFL_OTHER_MODULES: AutomationModuleRecord[] = [
+  {
+    id: 'rider-auth-letters',
+    customerCode: 'EFL OTHER',
+    name: 'Rider Authorization Letters (PDF)',
+    description: 'Upload Manpower Excel & set monthly validity date range to generate user-wise PDF authorization letters in a ZIP archive.',
+    status: 'active',
+    category: 'Security & Manpower',
+    sortOrder: 1,
+  },
+];
+
+function getDefaultModulesForCustomer(normalizedCode: string): AutomationModuleRecord[] {
+  if (normalizedCode === 'AMANTE') return [...DEFAULT_AMANTE_MODULES];
+  if (normalizedCode === 'EFL OTHER') return [...DEFAULT_EFL_OTHER_MODULES];
+  return [];
+}
+
 export async function fetchCustomerModulesFromDatabase(
   customerCode: string = 'AMANTE'
 ): Promise<AutomationModuleRecord[]> {
   const supabase = getSupabaseClient();
   const normalizedCode = customerCode.trim().toUpperCase();
+  const defaults = getDefaultModulesForCustomer(normalizedCode);
 
-  // If Supabase not connected or not AMANTE, return defaults for AMANTE or empty for other
+  // If Supabase not connected, return built-in defaults for known customers
   if (!supabase) {
-    return normalizedCode === 'AMANTE' ? [...DEFAULT_AMANTE_MODULES] : [];
+    return defaults;
   }
 
   try {
@@ -780,22 +799,22 @@ export async function fetchCustomerModulesFromDatabase(
 
     if (error) {
       console.warn('automation_modules table not yet created, using defaults:', error.message);
-      return normalizedCode === 'AMANTE' ? [...DEFAULT_AMANTE_MODULES] : [];
+      return defaults;
     }
 
     if (!data || data.length === 0) {
-      if (normalizedCode === 'AMANTE') {
+      if (defaults.length > 0) {
         // Auto-seed if empty
         await syncDefaultCustomerModulesToDatabase();
-        return [...DEFAULT_AMANTE_MODULES];
+        return defaults;
       }
       return [];
     }
 
-    // Auto-sync any new default modules missing from database (e.g. outbound-pl-generator)
-    if (normalizedCode === 'AMANTE') {
+    // Auto-sync any new default modules missing from database
+    if (defaults.length > 0) {
       const existingIds = new Set(data.map((r: any) => r.id));
-      const missingModules = DEFAULT_AMANTE_MODULES.filter((m) => !existingIds.has(m.id));
+      const missingModules = defaults.filter((m) => !existingIds.has(m.id));
 
       if (missingModules.length > 0) {
         // Background upsert missing default modules into database
@@ -847,7 +866,7 @@ export async function fetchCustomerModulesFromDatabase(
     }));
   } catch (err) {
     console.error('Failed to fetch automation modules from Supabase:', err);
-    return normalizedCode === 'AMANTE' ? [...DEFAULT_AMANTE_MODULES] : [];
+    return defaults;
   }
 }
 
@@ -862,8 +881,9 @@ export async function syncDefaultCustomerModulesToDatabase(): Promise<void> {
       .delete()
       .in('id', ['citypak-sync', 'style-wise-reconciliation', 'daraz-asn']);
 
-    // 2. Upsert real AMANTE modules
-    for (const mod of DEFAULT_AMANTE_MODULES) {
+    // 2. Upsert built-in AMANTE & EFL OTHER modules
+    const allDefaults = [...DEFAULT_AMANTE_MODULES, ...DEFAULT_EFL_OTHER_MODULES];
+    for (const mod of allDefaults) {
       await supabase.from('automation_modules').upsert({
         id: mod.id,
         customer_code: mod.customerCode,
@@ -1138,6 +1158,7 @@ CREATE POLICY "Allow full access to customers" ON public.customers
 INSERT INTO public.customers (code, name, description, status)
 VALUES
   ('AMANTE', 'Amante Warehouse Logistics', 'Active innerwear and apparel client', 'active'),
+  ('EFL OTHER', 'EFL Other Operations', 'General EFL Logistics Park operations & manpower authorizations', 'active'),
   ('DARAZ', 'Daraz 3PL Fulfilment Hub', 'Daraz e-commerce marketplace hub logistics', 'active')
 ON CONFLICT (code) DO UPDATE
 SET name = EXCLUDED.name, description = EXCLUDED.description;
@@ -1165,8 +1186,8 @@ CREATE POLICY "Allow read/write app_users" ON public.app_users
 -- Seed Default Users
 INSERT INTO public.app_users (email, password_hash, name, role, customer_access)
 VALUES
-  ('admin@efl3pl.com', 'admin123', 'Super Admin', 'admin', ARRAY['AMANTE', 'DARAZ']),
-  ('user@efl3pl.com', 'user123', 'Logistics Operator', 'user', ARRAY['AMANTE'])
+  ('admin@efl3pl.com', 'admin123', 'Super Admin', 'admin', ARRAY['AMANTE', 'EFL OTHER', 'DARAZ']),
+  ('user@efl3pl.com', 'user123', 'Logistics Operator', 'user', ARRAY['AMANTE', 'EFL OTHER'])
 ON CONFLICT (email) DO UPDATE
 SET name = EXCLUDED.name, role = EXCLUDED.role, password_hash = EXCLUDED.password_hash;
 
@@ -1294,7 +1315,8 @@ VALUES
   ('barcode-pick', 'AMANTE', 'Barcode Pick', 'Automated sequential GTIN allocation from available inventory to generate UPLOAD sheets with partial row tracking & export.', 'active', 'B2B Logistics', 6),
   ('ecom-gdn', 'AMANTE', 'ECOM GDN & Reconciliation', 'Reconciles Uniware Sales Orders with Outbound Load scans, detects variances, generates Uniware Upload CSV, and summarizes dispatch stats.', 'active', 'Reconciliation & Dispatch', 7),
   ('amante-asn', 'AMANTE', 'AMANTE ASN & Inbound Generator', 'Generates ASN Details, Inbound Orders PO Master/Details, HU_IDs, Item Master (63-col SKU Master & 67-col SKU UOM), and converted ADV Packing Lists.', 'active', 'Inbound & ASN Management', 8),
-  ('ranjanas-gdn-reconciliation', 'AMANTE', 'Ranjanas GDN Reconciliation', 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.', 'active', 'Reconciliation & GDN', 9)
+  ('ranjanas-gdn-reconciliation', 'AMANTE', 'Ranjanas GDN Reconciliation', 'Reconciles Current Inventory Report against IFS Transaction History by Color/Part No with multi-PO & Transport Task filtering, SUMIF aggregation & export.', 'active', 'Reconciliation & GDN', 9),
+  ('rider-auth-letters', 'EFL OTHER', 'Rider Authorization Letters (PDF)', 'Upload Manpower Excel & set monthly validity date range to generate user-wise PDF authorization letters in a ZIP archive.', 'active', 'Security & Manpower', 1)
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
     description = EXCLUDED.description,
